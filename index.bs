@@ -410,7 +410,7 @@ Each {{Window}} has the following associated concepts:
 
     Issue(w3c/event-timing#169): Because [=flush Event Timing entries=] stalls on any entry whose [=interactionId=] is still null, an orphaned entry in the [=pending pointerdown map=] blocks subsequent Event Timing entries from flushing if no closing event ever arrives for that {{PointerEvent/pointerId}} (for example, when a pointer is released over another frame or outside the window after losing focus or capture, or interrupted by a modal dialog). User agents must ensure pending {{pointerdown}} entries are eventually resolved in such cases (e.g., on page hide), and we intend to eliminate this deferred state altogether by assigning {{pointerdown}}'s [=interactionId=] eagerly.
 
-* <dfn>active key interaction map</dfn>, a [=map=] from {{KeyboardEvent/keyCode}} integers to [=interactionId=] integers, representing the assigned [=interactionId=] for keys with an active {{keydown}} that may still dispatch a matching {{keypress}} or {{keyup}}, which is initially empty.
+* <dfn>active key interaction map</dfn>, a [=map=] from {{KeyboardEvent/code}} strings to [=interactionId=] integers, representing the assigned [=interactionId=] for keys with an active {{keydown}} that may still dispatch a matching {{keypress}} or {{keyup}}, which is initially empty.
 
 * <dfn>last keydown interactionId</dfn>, an integer which is initially set to 0, representing the most recently assigned keyboard [=interactionId=] from a {{keydown}} event (used to associate subsequent {{keypress}} or un-nested {{input}} events when key matching is unavailable).
 
@@ -673,26 +673,24 @@ Compute interactionId {#sec-compute-interaction-id}
     1. Let |newInteractionId| be 0.
     1. If |type| is {{keydown}}:
         1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window|.
-        1. Let |keyCode| be |event|'s {{KeyboardEvent/keyCode}} attribute value.
-        1. Set |activeKeyInteractions|[|keyCode|] to |newInteractionId|.
+        1. Let |code| be |event|'s {{KeyboardEvent/code}} attribute value.
+        1. Set |activeKeyInteractions|[|code|] to |newInteractionId|.
         1. Set |window|'s [=last keydown interactionId=] to |newInteractionId|.
 
-        Note: [=last keydown interactionId=] is used to attribute {{keypress}} events (whose {{KeyboardEvent/keyCode}} can differ from {{keydown}}) and un-nested {{input}} events following a {{keydown}} back to the originating keyboard interaction.
+        Note: [=last keydown interactionId=] is used to attribute un-nested {{input}} events following a {{keydown}}, as well as {{keypress}} events with an empty {{KeyboardEvent/code}} (for example, virtual-keyboard, IME, or unmapped physical keys), back to the originating keyboard interaction.
 
     1. Else if |type| is {{keypress}}:
-        1. Let |keyCode| be |event|'s {{KeyboardEvent/keyCode}} attribute value.
-        1. If |keyCode| is not 229 and |activeKeyInteractions|[|keyCode|] exists:
-            1. Set |newInteractionId| to |activeKeyInteractions|[|keyCode|].
+        1. Let |code| be |event|'s {{KeyboardEvent/code}} attribute value.
+        1. If |code| is not the empty string and |activeKeyInteractions|[|code|] exists:
+            1. Set |newInteractionId| to |activeKeyInteractions|[|code|].
         1. Else if |window|'s [=last keydown interactionId=] is not 0:
             1. Set |newInteractionId| to |window|'s [=last keydown interactionId=].
 
-        Note: This fallback for {{keypress}} events is necessary because the {{KeyboardEvent/keyCode}} of a {{keypress}} event might differ from that of the preceding {{keydown}} event. [[UIEVENTS]] recommends using the {{KeyboardEvent/code}} attribute to avoid such inconsistencies (see [[UIEVENTS#code-motivation|UI Events section on <code nohighlight>code</code> motivation]]).
-
     1. Else if |type| is {{keyup}}:
-        1. Let |keyCode| be |event|'s {{KeyboardEvent/keyCode}} attribute value.
-        1. If |activeKeyInteractions|[|keyCode|] exists:
-            1. Set |newInteractionId| to |activeKeyInteractions|[|keyCode|].
-            1. [=map/Remove=] |activeKeyInteractions|[|keyCode|].
+        1. Let |code| be |event|'s {{KeyboardEvent/code}} attribute value.
+        1. If |activeKeyInteractions|[|code|] exists:
+            1. Set |newInteractionId| to |activeKeyInteractions|[|code|].
+            1. [=map/Remove=] |activeKeyInteractions|[|code|].
         1. If |window|'s [=last keydown interactionId=] is |newInteractionId|, set |window|'s [=last keydown interactionId=] to 0.
 
     1. Else if |type| is {{input}}:
