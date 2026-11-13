@@ -232,7 +232,7 @@ PerformanceEventTiming includes PaintTimingMixin;
     *   A [=DOMHighResTimeStamp=] <dfn>processing start timestamp</dfn>, initially 0.
     *   A [=DOMHighResTimeStamp=] <dfn>processing end timestamp</dfn>, initially 0.
     *   A [=DOMHighResTimeStamp=] or null <dfn>fallback render time</dfn>, initially null.
-    *   An integer or null <dfn>interactionId</dfn>, initially null.
+    *   An integer <dfn>interactionId</dfn>, initially 0.
     *   A string <dfn>entry type</dfn>.
 
     The {{name}} attribute's getter must return [=this=]'s [=associated event=]'s {{Event/type}} attribute value.
@@ -263,7 +263,7 @@ PerformanceEventTiming includes PaintTimingMixin;
 
     The {{targetSelector}} attribute's getter must return [=this=]'s [=target selector=].
 
-    The {{interactionId}} attribute's getter must return [=this=]'s [=interactionId=] if it is not null, or 0 otherwise.
+    The {{interactionId}} attribute's getter must return [=this=]'s [=interactionId=].
 </div>
 
 Note: A user agent implementing the Event Timing API would need to include "<code>first-input</code>" and "<code>event</code>" in {{PerformanceObserver/supportedEntryTypes}} for {{Window}} contexts.
@@ -384,8 +384,6 @@ Each {{Window}} has the following associated concepts:
 
 * <dfn>pending Event Timing entries</dfn>, a [=list=] of {{PerformanceEventTiming}} objects representing events waiting for their [=processing end timestamp=] and [=PaintTimingMixin/paint timing info=] (or [=fallback render time=]) to be resolved and flushed, which is initially empty.
 
-* <dfn>ready Event Timing entries</dfn>, a [=list=] of {{PerformanceEventTiming}} objects whose [=PaintTimingMixin/paint timing info=] or [=fallback render time=] has been flushed, waiting in FIFO order for any leading entry whose [=interactionId=] is null to resolve before being queued, which is initially empty.
-
 * <dfn export id="has-dispatched-input-event">has dispatched input event</dfn>, a boolean which is initially set to false.
 
 * <dfn>has queued first-input</dfn>, a boolean which is initially set to false.
@@ -398,11 +396,7 @@ Each {{Window}} has the following associated concepts:
     This discourages developers from relying on it to count the exact number of interactions or assuming it starts at zero.
     User agents are expected not to use shared global interaction values across different {{Window}} objects to prevent cross-origin leaks.
 
-* <dfn>active pointer interaction map</dfn>, a [=map=] from {{PointerEvent/pointerId}} integers to [=interactionId=] integers, representing the assigned [=interactionId=] for pointers whose {{pointerdown}} has already resolved (e.g., via {{pointerup}} or {{contextmenu}}) and that may still dispatch a follow-up {{click}}, which is initially empty.
-
-* <dfn>pending pointerdown map</dfn>, a [=map=] from {{PointerEvent/pointerId}} integers to {{PerformanceEventTiming}} objects, representing {{pointerdown}} entries waiting for a subsequent {{pointerup}}, {{pointercancel}}, {{contextmenu}}, or {{click}} with the same {{PointerEvent/pointerId}} to determine their [=interactionId=], which is initially empty.
-
-    Issue(w3c/event-timing#169): Because [=flush Event Timing entries=] stalls on any entry whose [=interactionId=] is still null, an entry in the [=pending pointerdown map=] blocks subsequent Event Timing entries from flushing until a closing event arrives (or [=reset Event Timing interaction state=] runs on visibility change or [=system focus=] loss). Even with visibility-change and [=system focus=] resets, held pointers or pointers interrupted without [=system focus=] loss (for example, losing capture or opening a modal dialog) can still delay or stall flushing; we intend to eliminate this deferred state altogether by assigning {{pointerdown}}'s [=interactionId=] eagerly.
+* <dfn>active pointer interaction map</dfn>, a [=map=] from {{PointerEvent/pointerId}} integers to [=interactionId=] integers, representing the assigned [=interactionId=] for pointers with an active {{pointerdown}} that may still dispatch a matching {{pointerup}}, {{contextmenu}}, or {{click}}, which is initially empty.
 
 * <dfn>active key interaction map</dfn>, a [=map=] from {{KeyboardEvent/code}} strings to [=interactionId=] integers, representing the assigned [=interactionId=] for keys with an active {{keydown}} that may still dispatch a matching {{keypress}} or {{keyup}}, which is initially empty.
 
@@ -438,12 +432,11 @@ Note: Fallback-timed entries leave {{PaintTimingMixin/paintTime}} and {{PaintTim
     Whenever the [=currently focused area of a top-level traversable=] changes from a [=focusable area=] whose [=DOM anchor=]'s [=node document=] is a {{Document}} |doc| to null or to a [=focusable area=] whose [=DOM anchor=]'s [=node document=] is not |doc| (for example, during HTML's [=focus update steps=], including focus moving between an ancestor and a descendant {{Document}}), run the following step:
     1. [=Reset Event Timing keyboard state=] given |doc|'s [=relevant global object=].
 
-    Whenever a [=/top-level traversable=] loses [=system focus=], for each [=fully active=] {{Document}} |doc| whose [=node navigable=]'s [=navigable/top-level traversable=] is that [=/top-level traversable=], run the following steps:
+    Whenever a [=/top-level traversable=] loses [=system focus=], for each [=fully active=] {{Document}} |doc| whose [=node navigable=]'s [=navigable/top-level traversable=] is that [=/top-level traversable=], run the following step:
     1. [=Reset Event Timing interaction state=] given |doc|'s [=relevant global object=].
-    1. [=Flush Event Timing entries=] given |doc| and « ».
 </div>
 
-Note: Moving focus to another {{Document}} within the same [=/top-level traversable=] only resets keyboard tracking, because pointer events continue to be targeted by hit-testing or capture rather than keyboard focus (for example, when a {{pointerdown}} or {{mousedown}} handler focuses an <{iframe}>, releasing the pointer over the original {{Document}} still dispatches the matching {{pointerup}} and {{click}} there). Losing [=system focus=] resets both keyboard and pointer tracking across every [=fully active=] {{Document}} in that [=/top-level traversable=] (including unfocused subframes) and commits any pending {{pointerdown}} entries to new [=interactionId=] values (since no {{pointercancel}} occurred) so missed {{keyup}} or {{pointerup}} events cannot leak stale [=interactionId=] values or stall [=flush Event Timing entries=]. Unlike becoming "<code>hidden</code>", losing focus does not record a [=fallback render time=] because the {{Document}} might still be visible and painting.
+Note: Moving focus to another {{Document}} within the same [=/top-level traversable=] only resets keyboard tracking, because pointer events continue to be targeted by hit-testing or capture rather than keyboard focus (for example, when a {{pointerdown}} or {{mousedown}} handler focuses an <{iframe}>, releasing the pointer over the original {{Document}} still dispatches the matching {{pointerup}} and {{click}} there). Losing [=system focus=] resets both keyboard and pointer tracking across every [=fully active=] {{Document}} in that [=/top-level traversable=] (including unfocused subframes) so missed {{keyup}} or {{pointerup}} events cannot leak stale [=interactionId=] values. Unlike becoming "<code>hidden</code>", losing focus does not record a [=fallback render time=] because the {{Document}} might still be visible and painting.
 
 Modifications to the Performance Timeline specification {#sec-modifications-perf-timeline}
 --------------------------------------------------------
@@ -478,7 +471,7 @@ Initialize and record event timing processing start {#sec-init-event-timing}
     1. Set |timingEntry|'s [=associated event=] to |event|.
     1. Set |timingEntry|'s [=entry type=] to "<code>event</code>".
     1. Set |timingEntry|'s [=processing start timestamp=] to |processingStartTimestamp|.
-    1. Set |timingEntry|'s [=interactionId=] to the result of [=compute interactionId=] given |event| and |timingEntry|.
+    1. Set |timingEntry|'s [=interactionId=] to the result of [=compute interactionId=] given |event|.
     1. [=list/Append=] |timingEntry| to |window|'s [=active Event Timing entries=].
     1. [=list/Append=] |timingEntry| to |window|'s [=pending Event Timing entries=].
 
@@ -487,9 +480,8 @@ Initialize and record event timing processing start {#sec-init-event-timing}
     1. [=Assert=] that |eventCounts| [=map/contains=] |type|.
     1. [=map/Set=] |eventCounts|[|type|] to |eventCounts|[|type|] + 1.
 
-    1. If |timingEntry|'s [=interactionId=] is null or not 0:
+    1. If |timingEntry|'s [=interactionId=] is not 0:
         1. [=Mark interaction dispatch start=] given |window| and |timingEntry|.
-
     1. Return |timingEntry|.
 </div>
 
@@ -510,8 +502,16 @@ Record event timing processing end {#sec-record-processing-end}
 
     1. Set |timingEntry|'s [=eventTarget=] to |target|.
     1. Set |timingEntry|'s [=target selector=] to the result of [=generate a CSS selector=] given |target|.
-    1. If |timingEntry|'s [=interactionId=] is null or not 0:
+    1. If |timingEntry|'s [=interactionId=] is not 0:
         1. [=Mark interaction dispatch end=] given |window| and |timingEntry|.
+    1. If |timingEntry|'s [=associated event=]'s {{Event/type}} is {{pointercancel}}:
+        1. Let |doc| be |window|'s [=associated Document=].
+        1. [=Record event timing fallback render time=] given |doc| and |processingEndTimestamp|.
+        1. [=Flush Event Timing entries=] given |doc| and « ».
+
+        Note: When an interaction is interrupted by {{pointercancel}} (for example, when a touch drag transitions into scrolling), any unpainted completed entries in [=pending Event Timing entries=] fall back to |processingEndTimestamp| as their [=fallback render time=] and are flushed when nothing earlier is awaiting presentation. If a preceding {{pointerdown}} already painted in an earlier frame before {{pointercancel}} was dispatched, it is already associated with that rendering update (or flushed with its actual render time) and is left unchanged.
+
+        Issue(w3c/event-timing#169): Whether the {{pointercancel}} fallback should use |processingEndTimestamp| or clamp against the {{pointercancel}} event's {{Event/timeStamp}} (to avoid inflating blocked passive scroll durations), as well as the field impact on {{Performance/interactionCount}} and INP, is under active evaluation.
 </div>
 
 Mark interaction dispatch {#sec-mark-interaction-dispatch}
@@ -521,9 +521,6 @@ Mark interaction dispatch {#sec-mark-interaction-dispatch}
     To <dfn export>mark interaction dispatch start</dfn> given a {{Window}} |window| and a {{PerformanceEventTiming}} |timingEntry|:
 
     1. Set |window|'s [=has dispatched input event=] to true.
-
-        Note: [=has dispatched input event=] is set to true as soon as an interactive event is initialized. For {{pointerdown}} entries, [=interactionId=] is still unknown (null) at this point, but downstream consumers (such as [=Largest Contentful Paint=]) treat both pointer interactions and scroll as input anyway.
-
     1. Perform any specification-defined steps for downstream observers of interaction dispatch start given |window| and |timingEntry|.
 
     Note: Downstream performance specifications observing discrete user interaction dispatch (such as [=Largest Contentful Paint=], Container Timing, Soft Navigations, and Layout Instability—or a shared [[PAINT-TIMING]] "input or scroll" observer) can hook into this algorithm to react at processing start with access to |timingEntry|'s [=associated event=], [=processing start timestamp=], and [=interactionId=], as well as |window|'s [=interaction count=].
@@ -537,8 +534,6 @@ Mark interaction dispatch {#sec-mark-interaction-dispatch}
     1. Perform any specification-defined steps for downstream observers of interaction dispatch end given |window| and |timingEntry|.
 
     Note: Downstream specifications that scope state across an interaction event's dispatch (such as Soft Navigations) can hook into this algorithm as a pair with [=mark interaction dispatch start=], with access to |timingEntry|'s [=processing end timestamp=], [=eventTarget=], and [=target selector=].
-
-    Issue(w3c/event-timing#190): While {{pointerdown}}'s [=interactionId=] remains deferred (null until {{pointerup}} or {{pointercancel}}), a synchronous cancellation during dispatch could resolve [=interactionId=] to 0 before [=record event timing processing end=]; once <a href="https://github.com/w3c/event-timing/issues/169">w3c/event-timing#169</a> makes [=interactionId=] immutable at processing start, start/end invocations will always be strictly paired.
 </div>
 
 Report event timing {#sec-report-event-timing}
@@ -583,36 +578,37 @@ Flush Event Timing entries {#sec-flush-entries}
 <div algorithm="Flush Event Timing entries">
     To <dfn export>flush Event Timing entries</dfn> given a {{Document}} |doc| and a [=list=] of {{PerformanceEventTiming}} objects |entries|:
 
-    Note: This is called from [[PAINT-TIMING]]'s [=flush paint timings=] algorithm (and with an empty list after recording a [=fallback render time=] or [=reset Event Timing interaction state|resetting Event Timing interaction state=]).
+    Note: This is called from [[PAINT-TIMING]]'s [=flush paint timings=] algorithm (and with an empty list after recording a [=fallback render time=]).
 
     1. Let |window| be |doc|'s [=relevant global object=].
     1. Let |pending| be |window|'s [=pending Event Timing entries=].
-    1. Let |ready| be |window|'s [=ready Event Timing entries=].
     1. [=list/For each=] |entry| of |entries|:
         1. [=Assert=]: |pending| is not [=list/empty=] and |pending|[0] is |entry|.
 
             Note: Entries handed to [[PAINT-TIMING]] via [=queue a paint-timed PerformanceEntry=] are expected to be flushed in the same FIFO order across rendering frames and within each frame.
 
         1. [=list/Remove=] |entry| from |pending|.
-        1. [=list/Append=] |entry| to |ready|.
+        1. [=Emit an Event Timing entry=] given |window| and |entry|.
     1. While |pending| is not [=list/empty=] and |pending|[0]'s [=fallback render time=] is not null:
         1. Let |timingEntry| be |pending|[0].
         1. [=list/Remove=] |timingEntry| from |pending|.
-        1. [=list/Append=] |timingEntry| to |ready|.
-    1. While |ready| is not [=list/empty=] and |ready|[0]'s [=interactionId=] is not null:
-        1. Let |timingEntry| be |ready|[0].
-        1. [=list/Remove=] |timingEntry| from |ready|.
-        1. [=Maybe queue a first-input entry=] given |window| and |timingEntry|.
-        1. If |timingEntry|'s {{duration}} is greater than or equal to 16, then [=queue the entry|queue=] |timingEntry|.
+        1. [=Emit an Event Timing entry=] given |window| and |timingEntry|.
 
-    Note: The first loop moves newly flushed painted entries from the front of [=pending Event Timing entries=] into [=ready Event Timing entries=], and the second loop drains any immediately following fallback-timed entries (stopping at active, unpainted, or unflushed painted entries). The third loop emits leading entries from [=ready Event Timing entries=] once their [=interactionId=] is resolved, preserving FIFO reporting order.
+    Note: The first loop emits newly flushed painted entries from the front of [=pending Event Timing entries=], and the second loop drains any immediately following fallback-timed entries (stopping at active, unpainted, or unflushed painted entries). Together, these preserve FIFO reporting order.
+</div>
+
+<div algorithm="emit an Event Timing entry">
+    To <dfn>emit an Event Timing entry</dfn> given a {{Window}} |window| and a {{PerformanceEventTiming}} |timingEntry|:
+
+    1. [=Maybe queue a first-input entry=] given |window| and |timingEntry|.
+    1. If |timingEntry|'s {{duration}} is greater than or equal to 16, then [=queue the entry|queue=] |timingEntry|.
 </div>
 
 <div algorithm="maybe queue a first-input entry">
     To <dfn>maybe queue a first-input entry</dfn> given a {{Window}} |window| and a {{PerformanceEventTiming}} |timingEntry|:
 
     1. If |window|'s [=has queued first-input=] is true, return.
-    1. If |timingEntry|'s [=interactionId=] is null or 0, return.
+    1. If |timingEntry|'s [=interactionId=] is 0, return.
     1. Set |window|'s [=has queued first-input=] to true.
     1. Let |firstInputEntry| be a copy of |timingEntry|.
     1. Set |firstInputEntry|'s [=entry type=] to "<code>first-input</code>".
@@ -626,67 +622,48 @@ Compute interactionId {#sec-compute-interaction-id}
 --------------------------------------------------------
 
 <div algorithm="compute interactionId">
-    To <dfn export>compute interactionId</dfn> given an {{Event}} |event| and a {{PerformanceEventTiming}} |timingEntry|:
+    To <dfn export>compute interactionId</dfn> given an {{Event}} |event|:
 
     1. If |event| should not be [=considered for interactionId=], return 0.
     1. Let |type| be |event|'s {{Event/type}} attribute value.
 
     1. Let |window| be |event|'s [=relevant global object=].
 
-    1. Let |newInteractionId| be null.
     1. If |event| is a {{PointerEvent}} and |event|'s {{PointerEvent/pointerId}} is greater than or equal to 0:
-        1. Set |newInteractionId| to the result of [=compute pointer interactionId|computing pointer interactionId=] given |window|, |event|, and |timingEntry|.
-    1. Else if |type| is {{click}} or {{contextmenu}}:
-        1. Set |newInteractionId| to the result of [=compute non-pointer click interactionId|computing non-pointer click interactionId=] given |window| and |event|.
-    1. Else if |type| is {{pointerdown}}, {{pointerup}}, or {{pointercancel}}:
-        1. Set |newInteractionId| to 0.
-    1. Else:
-        1. Set |newInteractionId| to the result of [=compute keyboard interactionId|computing keyboard interactionId=] given |window| and |event|.
-
-    Note: At this point, |newInteractionId| can be null only if |type| is {{pointerdown}}. Keyboard interactions and other pointer interactions either compute a valid ID or fallback to 0 directly in their respective sub-algorithms.
-
-    1. Return |newInteractionId|.
+        1. Return the result of [=compute pointer interactionId|computing pointer interactionId=] given |window| and |event|.
+    1. If |type| is {{click}} or {{contextmenu}}:
+        1. Return the result of [=compute non-pointer click interactionId|computing non-pointer click interactionId=] given |window| and |event|.
+    1. If |type| is {{pointerdown}}, {{pointerup}}, or {{pointercancel}}, return 0.
+    1. Return the result of [=compute keyboard interactionId|computing keyboard interactionId=] given |window| and |event|.
 </div>
 
 <div algorithm="compute pointer interactionId">
-    To <dfn>compute pointer interactionId</dfn> given a {{Window}} |window|, a {{PointerEvent}} |event|, and a {{PerformanceEventTiming}} |timingEntry|:
+    To <dfn>compute pointer interactionId</dfn> given a {{Window}} |window| and a {{PointerEvent}} |event|:
 
     1. If |event| in |window| [=is a nested click interaction=], return 0.
     1. Set |window|'s [=last keydown interactionId=] to 0.
     1. Let |type| be |event|'s {{Event/type}} attribute value.
     1. Let |pointerId| be |event|'s {{PointerEvent/pointerId}} attribute value.
     1. Let |activePointerInteractions| be |window|'s [=active pointer interaction map=].
-    1. Let |pendingPointerDowns| be |window|'s [=pending pointerdown map=].
-    1. Let |newInteractionId| be null.
+    1. Let |newInteractionId| be 0.
 
     1. If |type| is {{pointerdown}}:
-        1. If |pendingPointerDowns|[|pointerId|] exists:
-            1. Set |pendingPointerDowns|[|pointerId|]'s [=interactionId=] to the result of [=getting the next interactionId=] given |window|.
-        1. Set |pendingPointerDowns|[|pointerId|] to |timingEntry|.
-        1. [=map/Remove=] |activePointerInteractions|[|pointerId|].
+        1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window|.
+        1. Set |activePointerInteractions|[|pointerId|] to |newInteractionId|.
 
     1. Else if |type| is {{pointerup}}, {{contextmenu}}, or {{click}}:
-        1. If |pendingPointerDowns|[|pointerId|] exists:
-            1. Set |newInteractionId| to the result of [=resolve pending pointerdown=] given |window| and |pendingPointerDowns|[|pointerId|].
-        1. Else if |activePointerInteractions|[|pointerId|] exists:
+        1. If |activePointerInteractions|[|pointerId|] exists:
             1. Set |newInteractionId| to |activePointerInteractions|[|pointerId|].
-            1. If |type| is {{contextmenu}}, [=map/remove=] |activePointerInteractions|[|pointerId|].
 
         1. If |type| is {{click}}:
             1. [=map/Remove=] |activePointerInteractions|[|pointerId|].
-            1. If |newInteractionId| is null:
+            1. If |newInteractionId| is 0:
                 1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window|.
 
                 Note: Most pointer interactions are expected to have an associated {{pointerdown}} event, which would have assigned an [=interactionId=] in the steps above. However, some special input devices (for example, accessibility-related software) can simulate certain trusted {{click}} events without following the usual event sequence.
-        1. Else if |newInteractionId| is null:
-            1. Set |newInteractionId| to 0.
 
     1. Else if |type| is {{pointercancel}}:
-        1. If |pendingPointerDowns|[|pointerId|] exists:
-            1. Set |pendingPointerDowns|[|pointerId|]'s [=interactionId=] to 0.
-            1. [=map/Remove=] |pendingPointerDowns|[|pointerId|].
         1. [=map/Remove=] |activePointerInteractions|[|pointerId|].
-        1. Set |newInteractionId| to 0.
 
     1. Return |newInteractionId|.
 </div>
@@ -699,7 +676,7 @@ Compute interactionId {#sec-compute-interaction-id}
     1. If |event| in |window| [=is a nested click interaction=], return 0.
     1. [=list/For each=] |activeEntry| of |window|'s [=active Event Timing entries=], in reverse order:
         1. Let |activeType| be |activeEntry|'s [=associated event=]'s {{Event/type}} attribute value.
-        1. If |activeType| is {{keydown}}, {{keypress}}, or {{keyup}}, and |activeEntry|'s [=interactionId=] is not null and is not 0:
+        1. If |activeType| is {{keydown}}, {{keypress}}, or {{keyup}}, and |activeEntry|'s [=interactionId=] is not 0:
             1. Return |activeEntry|'s [=interactionId=].
     1. Set |window|'s [=last keydown interactionId=] to 0.
     1. Return the result of [=getting the next interactionId=] given |window|.
@@ -740,7 +717,7 @@ Compute interactionId {#sec-compute-interaction-id}
         1. If |event| is not an instance of {{InputEvent}}, return 0.
             Note: This check is done to exclude {{Event|Events}} for which the {{Event/type}} is {{input}} but that are not about modified text content.
         1. [=list/For each=] |activeEntry| of |window|'s [=active Event Timing entries=], in reverse order:
-            1. If |activeEntry|'s [=interactionId=] is not null and is not 0:
+            1. If |activeEntry|'s [=interactionId=] is not 0:
                 1. If |window|'s [=last keydown interactionId=] is |activeEntry|'s [=interactionId=], set |window|'s [=last keydown interactionId=] to 0.
                 1. Return |activeEntry|'s [=interactionId=].
         1. If |window|'s [=last keydown interactionId=] is not 0:
@@ -759,19 +736,8 @@ Compute interactionId {#sec-compute-interaction-id}
 
     1. If |event|'s {{Event/type}} is not {{click}}, return false.
     1. [=list/For each=] |activeEntry| of |window|'s [=active Event Timing entries=]:
-        1. If |activeEntry|'s [=associated event=]'s {{Event/type}} is {{click}} and |activeEntry|'s [=interactionId=] is not null and is not 0, return true.
+        1. If |activeEntry|'s [=associated event=]'s {{Event/type}} is {{click}} and |activeEntry|'s [=interactionId=] is not 0, return true.
     1. Return false.
-</div>
-
-<div algorithm="resolve pending pointerdown">
-    To <dfn>resolve pending pointerdown</dfn> given a {{Window}} |window| and a {{PerformanceEventTiming}} |pointerDownEntry|:
-
-    1. Let |newInteractionId| be the result of [=getting the next interactionId=] given |window|.
-    1. Set |pointerDownEntry|'s [=interactionId=] to |newInteractionId|.
-    1. Let |pointerId| be |pointerDownEntry|'s [=associated event=]'s {{PointerEvent/pointerId}}.
-    1. Set |window|'s [=active pointer interaction map=][|pointerId|] to |newInteractionId|.
-    1. [=map/Remove=] |window|'s [=pending pointerdown map=][|pointerId|].
-    1. Return |newInteractionId|.
 </div>
 
 <div algorithm="reset Event Timing keyboard state">
@@ -785,12 +751,8 @@ Compute interactionId {#sec-compute-interaction-id}
     To <dfn>reset Event Timing interaction state</dfn> given a {{Window}} |window|:
 
     1. [=Reset Event Timing keyboard state=] given |window|.
-    1. [=list/For each=] |entry| of the [=map/values=] of |window|'s [=pending pointerdown map=]:
-        1. Set |entry|'s [=interactionId=] to the result of [=getting the next interactionId=] given |window|.
-    1. [=map/Clear=] |window|'s [=pending pointerdown map=].
     1. [=map/Clear=] |window|'s [=active pointer interaction map=].
 </div>
-
 <div algorithm="getting the next interactionId">
     To <dfn export>get the next interactionId</dfn> given a {{Window}} |window|:
     1. Increment |window|'s [=interaction count=] by 1.
