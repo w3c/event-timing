@@ -70,6 +70,7 @@ urlPrefix: https://w3c.github.io/touch-events/; spec: TOUCH-EVENTS;
     type: event; url: #the-touchcancel-event; text: touchcancel;
 urlPrefix: https://w3c.github.io/paint-timing/; spec: PAINT-TIMING;
     type: dfn; url: #mark-paint-timing; text: mark paint timing;
+    type: dfn; url: #pending-paint-timed-entries; text: pending paint-timed entries;
 urlPrefix: https://w3c.github.io/largest-contentful-paint/; spec: LCP;
     type: dfn; url: #largest-contentful-paint; text: Largest Contentful Paint;
 urlPrefix: https://w3c.github.io/uievents/; spec: UIEVENTS;
@@ -241,6 +242,8 @@ interface PerformanceEventTiming : PerformanceEntry {
     readonly attribute unsigned long long interactionId;
     [Default] object toJSON();
 };
+
+PerformanceEventTiming includes PaintTimingMixin;
 </pre>
 
 <div dfn-for="PerformanceEventTiming">
@@ -251,7 +254,8 @@ interface PerformanceEventTiming : PerformanceEntry {
     *   A string <dfn>target selector</dfn>, initially the empty string.
     *   A [=DOMHighResTimeStamp=] <dfn>processing start timestamp</dfn>, initially 0.
     *   A [=DOMHighResTimeStamp=] <dfn>processing end timestamp</dfn>, initially 0.
-    *   A [=DOMHighResTimeStamp=] <dfn>render time</dfn>, initially 0.
+    *   A [=DOMHighResTimeStamp=] <dfn>fallback render time</dfn>, initially 0.
+    *   A boolean <dfn>pending paint flush</dfn>, initially false.
     *   An integer <dfn>interactionId</dfn>, initially 0.
     *   A string <dfn>entry type</dfn>.
 
@@ -261,7 +265,11 @@ interface PerformanceEventTiming : PerformanceEntry {
 
     The {{startTime}} attribute's getter must return [=this=]'s [=associated event=]'s {{Event/timeStamp}} attribute value.
 
-    The {{duration}} attribute's getter must return the maximum of 0 and [=this=]'s [=render time=] minus [=this=]'s {{startTime}}, rounded to the nearest 8ms.
+    The {{duration}} attribute's getter steps are:
+    <div algorithm="PerformanceEventTiming duration">
+        1. Let |endTime| be [=this=]'s {{PaintTimingMixin/renderTime}} if [=this=]'s [=PaintTimingMixin/paint timing info=] is not null; otherwise [=this=]'s [=fallback render time=].
+        1. Return the maximum of 0 and |endTime| minus [=this=]'s {{startTime}}, rounded to the nearest 8ms.
+    </div>
 
     The {{processingStart}} attribute's getter must return [=this=]'s [=processing start timestamp=].
 
@@ -377,7 +385,7 @@ Each {{Window}} has the following associated concepts:
 
 * <dfn>active Event Timing entries</dfn>, a [=list=] of {{PerformanceEventTiming}} objects representing events currently being dispatched, which is initially empty.
 
-* <dfn>pending Event Timing entries</dfn>, a [=list=] of {{PerformanceEventTiming}} objects representing events waiting for their [=processing end timestamp=] or [=render time=] to be resolved before being flushed, which is initially empty.
+* <dfn>pending Event Timing entries</dfn>, a [=list=] of {{PerformanceEventTiming}} objects representing events waiting for their [=processing end timestamp=] and [=PaintTimingMixin/paint timing info=] (or [=fallback render time=]) to be resolved before being flushed, which is initially empty.
 
 * <dfn export id="has-dispatched-input-event">has dispatched input event</dfn>, a boolean which is initially set to false.
 
@@ -407,14 +415,17 @@ Each {{Window}} has the following associated concepts:
 
 <div algorithm="additions to update rendering">
     In the [=update the rendering=] step within the <a data-cite="html#event-loop-processing-model">event loop processing model</a>:
-    1. For each {{Document}} |doc| that is either removed from <em>docs</em> (due to being non-renderable or unnecessary) or is [=fully active=] in <em>docs</em> (after calling [=mark paint timing=]), run the following steps:
-        1. [=Record event timing render time=] for |doc| with the [=current high resolution time=].
-        1. [=Flush Event Timing entries=] for |doc|.
+    1. For each {{Document}} |doc| that is removed from <em>docs</em> (due to being non-renderable or unnecessary), run the following steps:
+        1. [=Record event timing fallback render time=] for |doc| with the [=current high resolution time=] given |doc|'s [=relevant global object=].
+        1. [=Flush Event Timing entries=] given |doc| and « ».
 </div>
 
-Note: To ensure timely reporting, event timing entries are updated and flushed even when a rendering update is skipped (e.g., if the document is non-renderable). In these cases, the [=current high resolution time=] serves as a "fallback" for the render time. Formally distinguishing between fallback timestamps and true paint times, as well as specifying additional fallback triggers such as visibility changes, modal dialogs, and native context menus (<a href="https://github.com/w3c/event-timing/issues/129">w3c/event-timing#129</a>), is left as follow-up work.
+<div algorithm="additions to mark paint timing">
+    In [[PAINT-TIMING]]'s [=mark paint timing=] algorithm, given a {{Document}} |document|, immediately before the step that clones |document|'s [=pending paint-timed entries=]:
+    1. [=Report event timing=] given |document|.
+</div>
 
-Issue(w3c/event-timing#131): We intend to integrate this step directly with [[PAINT-TIMING]]'s [=mark paint timing=] algorithm (rather than hooking [=update the rendering=] separately) and expose {{PaintTimingMixin}} on {{PerformanceEventTiming}}, once fallback timing (<a href="https://github.com/w3c/event-timing/issues/129">w3c/event-timing#129</a>, <a href="https://github.com/w3c/long-animation-frames/issues/32">w3c/long-animation-frames#32</a>) is formalized.
+Note: When a rendering update runs, completed entries are handed off to [=mark paint timing=] via [=queue a paint-timed PerformanceEntry=] and flushed via [=flush Event Timing entries=] once presentation feedback (or abort) resolves in [[PAINT-TIMING]]. When a rendering update is skipped (for example, because the document is non-renderable or unnecessary), the [=current high resolution time=] is recorded as a [=fallback render time=] instead, leaving {{PaintTimingMixin/paintTime}} and {{PaintTimingMixin/renderTime}} at 0 and {{PaintTimingMixin/presentationTime}} at null. Specifying additional fallback triggers such as visibility changes, modal dialogs, and native context menus (<a href="https://github.com/w3c/event-timing/issues/129">w3c/event-timing#129</a>, <a href="https://github.com/w3c/long-animation-frames/issues/32">w3c/long-animation-frames#32</a>) is left as follow-up work.
 
 Modifications to the Performance Timeline specification {#sec-modifications-perf-timeline}
 --------------------------------------------------------
@@ -482,37 +493,53 @@ Record event timing processing end {#sec-record-processing-end}
     1. If |timingEntry|'s [=associated event=]'s {{Event/type}} is {{pointercancel}}:
         1. [=list/For each=] |pendingEntry| of |window|'s [=pending Event Timing entries=]:
             1. If |window|'s [=active Event Timing entries=] [=list/contains=] |pendingEntry|, [=iteration/continue=].
-            1. If |pendingEntry|'s [=render time=] is 0, set |pendingEntry|'s [=render time=] to |processingEndTimestamp|.
+            1. If |pendingEntry|'s [=pending paint flush=] is true, or |pendingEntry|'s [=PaintTimingMixin/paint timing info=] is not null, or |pendingEntry|'s [=fallback render time=] is not 0, [=iteration/continue=].
+            1. Set |pendingEntry|'s [=fallback render time=] to |processingEndTimestamp|.
 
-        Note: When an interaction is interrupted by {{pointercancel}} (for example, when a touch drag transitions into scrolling), any unpainted completed entries in [=pending Event Timing entries=] fall back to |processingEndTimestamp| as their [=render time=]. If a preceding {{pointerdown}} already painted in an earlier frame before {{pointercancel}} was dispatched, it will have already been flushed with its actual render time.
+        Note: When an interaction is interrupted by {{pointercancel}} (for example, when a touch drag transitions into scrolling), any unpainted completed entries in [=pending Event Timing entries=] fall back to |processingEndTimestamp| as their [=fallback render time=]. If a preceding {{pointerdown}} already painted in an earlier frame before {{pointercancel}} was dispatched, it is already associated with that rendering update (or flushed with its actual render time) and is left unchanged.
 
         Issue(w3c/event-timing#169): Whether the {{pointercancel}} fallback should use |processingEndTimestamp| or clamp against the {{pointercancel}} event's {{Event/timeStamp}} (to avoid inflating blocked passive scroll durations) is under active evaluation.
 </div>
 
-Record event timing render time {#sec-record-render-time}
+Report event timing {#sec-report-event-timing}
 --------------------------------------------------------
 
-<div algorithm="record event timing render time">
-    To <dfn export>record event timing render time</dfn> given a {{Document}} |doc| and a {{DOMHighResTimeStamp}} |renderingTimestamp|:
+<div algorithm="report event timing">
+    To <dfn export>report event timing</dfn> given a {{Document}} |doc|:
 
     1. Let |window| be |doc|'s [=relevant global object=].
     1. [=list/For each=] |timingEntry| of |window|'s [=pending Event Timing entries=]:
         1. If |window|'s [=active Event Timing entries=] [=list/contains=] |timingEntry|, [=iteration/continue=].
-        1. If |timingEntry|'s [=render time=] is 0, set |timingEntry|'s [=render time=] to |renderingTimestamp|.
+        1. If |timingEntry|'s [=pending paint flush=] is true, or |timingEntry|'s [=PaintTimingMixin/paint timing info=] is not null, or |timingEntry|'s [=fallback render time=] is not 0, [=iteration/continue=].
+        1. Set |timingEntry|'s [=pending paint flush=] to true.
+        1. [=Queue a paint-timed PerformanceEntry=] given |timingEntry|.
 </div>
 
-Issue(w3c/event-timing#131): Selecting every entry in [=pending Event Timing entries=] whose [=render time=] is 0 assumes rendering and presentation complete synchronously before subsequent events are dispatched. When presentation feedback arrives asynchronously—after a later animation frame has already appended newer events—only the entries associated with that specific rendering update are meant to receive its presentation timestamp and be flushed. Integrating [[PAINT-TIMING]]'s [=mark paint timing=] and per-frame [=/paint timing info=] will formalize this per-frame association.
+Record event timing fallback render time {#sec-record-render-time}
+--------------------------------------------------------
+
+<div algorithm="record event timing fallback render time">
+    To <dfn export>record event timing fallback render time</dfn> given a {{Document}} |doc| and a {{DOMHighResTimeStamp}} |fallbackTimestamp|:
+
+    1. Let |window| be |doc|'s [=relevant global object=].
+    1. [=list/For each=] |timingEntry| of |window|'s [=pending Event Timing entries=]:
+        1. If |window|'s [=active Event Timing entries=] [=list/contains=] |timingEntry|, [=iteration/continue=].
+        1. If |timingEntry|'s [=pending paint flush=] is true, or |timingEntry|'s [=PaintTimingMixin/paint timing info=] is not null, or |timingEntry|'s [=fallback render time=] is not 0, [=iteration/continue=].
+        1. Set |timingEntry|'s [=fallback render time=] to |fallbackTimestamp|.
+</div>
 
 Flush Event Timing entries {#sec-flush-entries}
 --------------------------------------------------------
 
 <div algorithm="Flush Event Timing entries">
-    To <dfn export>flush Event Timing entries</dfn> given a {{Document}} |doc|:
+    To <dfn export>flush Event Timing entries</dfn> given a {{Document}} |doc| and a [=list=] of {{PerformanceEventTiming}} objects |entries|:
 
+    1. [=list/For each=] |entry| of |entries|:
+        1. Set |entry|'s [=pending paint flush=] to false.
     1. Let |window| be |doc|'s [=relevant global object=].
     1. While |window|'s [=pending Event Timing entries=] is not [=list/empty=]:
         1. Let |timingEntry| be the first [=list/item=] of |window|'s [=pending Event Timing entries=].
-        1. If |window|'s [=active Event Timing entries=] [=list/contains=] |timingEntry| or |timingEntry|'s [=render time=] is 0, break.
+        1. If |window|'s [=active Event Timing entries=] [=list/contains=] |timingEntry|, or |timingEntry|'s [=pending paint flush=] is true, or (|timingEntry|'s [=PaintTimingMixin/paint timing info=] is null and |timingEntry|'s [=fallback render time=] is 0), break.
         1. [=Maybe queue a first-input entry=] given |window| and |timingEntry|.
         1. If |timingEntry|'s {{duration}} is greater than or equal to 16, then [=queue the entry|queue=] |timingEntry|.
         1. [=list/Remove=] |timingEntry| from |window|'s [=pending Event Timing entries=].
@@ -526,6 +553,9 @@ Flush Event Timing entries {#sec-flush-entries}
     1. Set |window|'s [=has queued first-input=] to true.
     1. Let |firstInputEntry| be a copy of |timingEntry|.
     1. Set |firstInputEntry|'s [=entry type=] to "<code>first-input</code>".
+    1. Set |firstInputEntry|'s [=PaintTimingMixin/paint timing info=] to |timingEntry|'s [=PaintTimingMixin/paint timing info=].
+    1. Set |firstInputEntry|'s [=fallback render time=] to |timingEntry|'s [=fallback render time=].
+    1. Set |firstInputEntry|'s [=PerformanceEntry/navigation id=] to |timingEntry|'s [=PerformanceEntry/navigation id=].
     1. [=queue the entry|queue=] |firstInputEntry|.
 </div>
 
