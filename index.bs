@@ -404,13 +404,13 @@ Each {{Window}} has the following associated concepts:
     This also allows the user agent to eagerly assign a value (e.g., at {{pointerdown}}) and then discard it (e.g., after {{pointercancel}}), rather than lazily computing it.
     User agents are expected not to use shared global interaction values across different {{Window}} objects to prevent cross-origin leaks.
 
+* <dfn>active pointer interaction map</dfn>, a [=map=] from {{PointerEvent/pointerId}} integers to [=interactionId=] integers, representing the assigned [=interactionId=] for pointers whose {{pointerdown}} has already resolved (e.g., via {{pointerup}} or {{contextmenu}}) and that may still dispatch a follow-up {{click}}, which is initially empty.
+
+* <dfn>pending pointerdown map</dfn>, a [=map=] from {{PointerEvent/pointerId}} integers to {{PerformanceEventTiming}} objects, representing {{pointerdown}} entries waiting for a subsequent {{pointerup}}, {{pointercancel}}, {{contextmenu}}, or {{click}} with the same {{PointerEvent/pointerId}} to determine their [=interactionId=], which is initially empty.
+
+    Issue(w3c/event-timing#169): Because [=flush Event Timing entries=] stalls on any entry whose [=interactionId=] is still null, an orphaned entry in the [=pending pointerdown map=] blocks subsequent Event Timing entries from flushing if no closing event ever arrives for that {{PointerEvent/pointerId}} (for example, when a pointer is released over another frame or outside the window after losing focus or capture, or interrupted by a modal dialog). User agents must ensure pending {{pointerdown}} entries are eventually resolved in such cases (e.g., on page hide), and we intend to eliminate this deferred state altogether by assigning {{pointerdown}}'s [=interactionId=] eagerly.
+
 * <dfn>pending key downs</dfn>, a [=map=] of integers to {{PerformanceEventTiming|PerformanceEventTimings}} which is initially empty.
-
-* <dfn>pointer interaction value map</dfn>, a [=map=] of integers which is initially empty.
-
-* <dfn>pending pointer downs</dfn>, a [=map=] of integers to {{PerformanceEventTiming|PerformanceEventTimings}} which is initially empty.
-
-* <dfn>is contextmenu triggered</dfn>, a boolean which is initially set to false.
 
 * <dfn>event counts</dfn>, a [=map=] from strings to integers, which is initially empty.
     The keys in this map represent event types and the values represent the number of events that have been dispatched for that type.
@@ -535,90 +535,6 @@ Record event timing fallback render time {#sec-record-render-time}
         1. Set |timingEntry|'s [=fallback render time=] to |fallbackTimestamp|.
 </div>
 
-Compute interactionId {#sec-compute-interaction-id}
---------------------------------------------------------
-
-<div algorithm="getting the next interactionId">
-    To <dfn export>get the next interactionId</dfn> for a {{Window}} |window|:
-    1. Increment |window|'s [=interaction count=] by 1.
-    1. Return |window|'s [=initial interactionId value=] plus (|window|'s [=interaction count=] times |window|'s [=interactionId increment=]).
-</div>
-
-<div algorithm="compute interactionId">
-    To <dfn export>compute interactionId</dfn> given an {{Event}} |event| and a {{PerformanceEventTiming}} |timingEntry|:
-
-    1. If |event|'s {{Event/isTrusted}} attribute value is false, return 0.
-    1. Let |type| be |event|'s {{Event/type}} attribute value.
-    1. If |type| is not one among {{keydown}}, {{keyup}}, {{compositionstart}}, {{input}}, {{pointerdown}}, {{pointercancel}}, {{pointerup}}, {{click}}, or {{contextmenu}}, return 0.
-    1. Let |window| be |event|'s [=relevant global object=].
-    1. Let |pendingKeyDowns| be |window|'s [=pending key downs=].
-    1. Let |pointerMap| be |window|'s [=pointer interaction value map=].
-    1. Let |pendingPointerDowns| be |window|'s [=pending pointer downs=].
-    1. If |type| is {{pointerdown}}:
-        1. Let |pointerId| be |event|'s {{PointerEvent/pointerId}}.
-        1. If |pendingPointerDowns|[|pointerId|] exists:
-            1. Set |pendingPointerDowns|[|pointerId|]'s [=interactionId=] to 0.
-        1. Set |pendingPointerDowns|[|pointerId|] to |timingEntry|.
-        1. Set |window|'s [=is contextmenu triggered=] to false.
-        1. Return null.
-    1. If |type| is {{keydown}}:
-        1. If |event|'s {{KeyboardEvent/isComposing}} attribute value is true, return 0.
-        1. Let |code| be |event|'s {{KeyboardEvent/keyCode}} attribute value.
-        1. If |pendingKeyDowns|[|code|] exists:
-            1. Let |previousKeyDownEntry| be |pendingKeyDowns|[|code|].
-            1. If |code| is not 229:
-                1. Set |previousKeyDownEntry|'s [=interactionId=] to the result of [=getting the next interactionId=] given |window|.
-            1. Else:
-                1. Set |previousKeyDownEntry|'s [=interactionId=] to 0.
-        1. Set |pendingKeyDowns|[|code|] to |timingEntry|.
-        1. Return null.
-    1. If |type| is {{keyup}}:
-        1. If |event|'s {{KeyboardEvent/isComposing}} attribute value is true, return 0.
-        1. Let |code| be |event|'s {{KeyboardEvent/keyCode}} attribute value.
-        1. If |pendingKeyDowns|[|code|] does not exist, return 0.
-        1. Let |entry| be |pendingKeyDowns|[|code|].
-        1. Let |interactionId| be the result of [=getting the next interactionId=] given |window|.
-        1. Set |entry|'s [=interactionId=] to |interactionId|.
-        1. [=map/Remove=] |pendingKeyDowns|[|code|].
-        1. Return |interactionId|.
-    1. If |type| is {{compositionstart}}:
-        1. For each |entry| in the [=map/values=] of |pendingKeyDowns|:
-            1. Set |entry|'s [=interactionId=] to 0.
-        1. [=map/Clear=] |pendingKeyDowns|.
-        1. Return 0.
-    1. If |type| is {{input}}:
-        1. If |event| is not an instance of {{InputEvent}}, return 0.
-            Note: This check is done to exclude {{Event|Events}} for which the {{Event/type}} is {{input}} but that are not about modified text content.
-        1. If |event|'s {{InputEvent/isComposing}} attribute value is false, return 0.
-        1. Return the result of [=getting the next interactionId=] given |window|.
-    1. Otherwise (|type| is {{pointercancel}}, {{pointerup}}, {{click}}, or {{contextmenu}}):
-        1. Let |pointerId| be |event|'s {{PointerEvent/pointerId}} attribute value.
-        1. If |type| is {{click}}:
-            1. If |pointerMap|[|pointerId|] does not exist, return 0.
-            1. Let |value| be |pointerMap|[|pointerId|].
-            1. Remove |pointerMap|[|pointerId|].
-            1. Return |value|.
-        1. Assert that |type| is {{pointerup}}, {{pointercancel}}, or {{contextmenu}}.
-        1. If |pendingPointerDowns|[|pointerId|] does not exist:
-            1. If |type| is {{contextmenu}}, return |pointerMap|[|pointerId|] if it exists, or 0 otherwise.
-            1. If |type| is {{pointerup}} and |window|'s [=is contextmenu triggered=] flag is true:
-                1. Set |window|'s [=is contextmenu triggered=] flag to false.
-                1. Return |pointerMap|[|pointerId|] if it exists, or 0 otherwise.
-            1. Otherwise, return 0.
-        1. Let |pointerDownEntry| be |pendingPointerDowns|[|pointerId|].
-        1. Assert that |pointerDownEntry| is a {{PerformanceEventTiming}} entry.
-        1. If |type| is {{pointerup}} or {{contextmenu}}:
-            1. Let |interactionId| be the result of [=getting the next interactionId=] given |window|.
-            1. Set |pointerMap|[|pointerId|] to |interactionId|.
-            1. Set |pointerDownEntry|'s [=interactionId=] to |interactionId|.
-        1. Else:
-            1. Set |pointerDownEntry|'s [=interactionId=] to 0.
-        1. Remove |pendingPointerDowns|[|pointerId|].
-        1. If |type| is {{contextmenu}}, set |window|'s [=is contextmenu triggered=] to true.
-        1. If |type| is {{pointercancel}}, return 0.
-        1. Return |pointerMap|[|pointerId|].
-</div>
-
 Flush Event Timing entries {#sec-flush-entries}
 --------------------------------------------------------
 
@@ -659,6 +575,148 @@ Flush Event Timing entries {#sec-flush-entries}
     1. Set |firstInputEntry|'s [=fallback render time=] to |timingEntry|'s [=fallback render time=].
     1. Set |firstInputEntry|'s [=PerformanceEntry/navigation id=] to |timingEntry|'s [=PerformanceEntry/navigation id=].
     1. [=queue the entry|queue=] |firstInputEntry|.
+</div>
+
+Compute interactionId {#sec-compute-interaction-id}
+--------------------------------------------------------
+
+<div algorithm="compute interactionId">
+    To <dfn export>compute interactionId</dfn> given an {{Event}} |event| and a {{PerformanceEventTiming}} |timingEntry|:
+
+    1. If |event|'s {{Event/isTrusted}} attribute value is false, return 0.
+    1. Let |type| be |event|'s {{Event/type}} attribute value.
+    1. If |type| is not one among {{keydown}}, {{keyup}}, {{compositionstart}}, {{input}}, {{pointerdown}}, {{pointercancel}}, {{pointerup}}, {{click}}, or {{contextmenu}}, return 0.
+
+    1. Let |window| be |event|'s [=relevant global object=].
+
+    1. If |event| is a {{PointerEvent}} and |event|'s {{PointerEvent/pointerId}} is greater than or equal to 0:
+        1. Return the result of [=compute pointer interactionId|computing pointer interactionId=] given |window|, |event|, and |timingEntry|.
+    1. If |type| is {{click}} or {{contextmenu}}:
+        1. Return the result of [=compute non-pointer click interactionId|computing non-pointer click interactionId=] given |window| and |event|.
+    1. If |type| is {{pointerdown}}, {{pointerup}}, or {{pointercancel}}, return 0.
+    1. Return the result of [=compute keyboard interactionId|computing keyboard interactionId=] given |window|, |event|, and |timingEntry|.
+</div>
+
+<div algorithm="compute pointer interactionId">
+    To <dfn>compute pointer interactionId</dfn> given a {{Window}} |window|, a {{PointerEvent}} |event|, and a {{PerformanceEventTiming}} |timingEntry|:
+
+    1. If |event| in |window| [=is a nested click interaction=], return 0.
+    1. Let |type| be |event|'s {{Event/type}} attribute value.
+    1. Let |pointerId| be |event|'s {{PointerEvent/pointerId}} attribute value.
+    1. Let |activePointerInteractions| be |window|'s [=active pointer interaction map=].
+    1. Let |pendingPointerDowns| be |window|'s [=pending pointerdown map=].
+    1. Let |newInteractionId| be null.
+
+    1. If |type| is {{pointerdown}}:
+        1. If |pendingPointerDowns|[|pointerId|] exists:
+            1. Set |pendingPointerDowns|[|pointerId|]'s [=interactionId=] to 0.
+        1. Set |pendingPointerDowns|[|pointerId|] to |timingEntry|.
+        1. [=map/Remove=] |activePointerInteractions|[|pointerId|].
+
+    1. Else if |type| is {{pointerup}}, {{contextmenu}}, or {{click}}:
+        1. If |pendingPointerDowns|[|pointerId|] exists:
+            1. Set |newInteractionId| to the result of [=resolve pending pointerdown=] given |window| and |pendingPointerDowns|[|pointerId|].
+        1. Else if |activePointerInteractions|[|pointerId|] exists:
+            1. Set |newInteractionId| to |activePointerInteractions|[|pointerId|].
+
+        1. If |type| is {{click}}:
+            1. [=map/Remove=] |activePointerInteractions|[|pointerId|].
+            1. If |newInteractionId| is null:
+                1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window|.
+
+                Note: Most pointer interactions are expected to have an associated {{pointerdown}} event, which would have assigned an [=interactionId=] in the steps above. However, some special input devices (for example, accessibility-related software) can simulate certain trusted {{click}} events without following the usual event sequence.
+        1. Else if |newInteractionId| is null:
+            1. Set |newInteractionId| to 0.
+
+    1. Else if |type| is {{pointercancel}}:
+        1. If |pendingPointerDowns|[|pointerId|] exists:
+            1. Set |pendingPointerDowns|[|pointerId|]'s [=interactionId=] to 0.
+            1. [=map/Remove=] |pendingPointerDowns|[|pointerId|].
+        1. [=map/Remove=] |activePointerInteractions|[|pointerId|].
+        1. Set |newInteractionId| to 0.
+
+    1. Return |newInteractionId|.
+</div>
+
+<div algorithm="compute non-pointer click interactionId">
+    To <dfn>compute non-pointer click interactionId</dfn> given a {{Window}} |window| and an {{Event}} |event|:
+
+    1. Let |type| be |event|'s {{Event/type}} attribute value.
+    1. [=Assert=] that |type| is {{click}} or {{contextmenu}}.
+    1. If |event| in |window| [=is a nested click interaction=], return 0.
+    1. [=list/For each=] |activeEntry| of |window|'s [=active Event Timing entries=]:
+        1. Let |activeType| be |activeEntry|'s [=associated event=]'s {{Event/type}} attribute value.
+        1. If |activeType| is {{keydown}}, {{keypress}}, or {{keyup}}, and |activeEntry|'s [=interactionId=] is not null and is not 0:
+            1. Return |activeEntry|'s [=interactionId=].
+    1. Return the result of [=getting the next interactionId=] given |window|.
+
+    Note: Keyboard-activated {{click}} events (such as pressing "Enter" during {{keydown}}/{{keypress}} or "Space" during {{keyup}}) are dispatched synchronously while the originating keyboard event is in [=active Event Timing entries=] and inherit its [=interactionId=]. Standalone non-pointer {{click}} or {{contextmenu}} events (for example, from assistive technologies such as Voice Control) have no enclosing keyboard event and receive a new [=interactionId=]. Synthetic {{click}} events forwarded synchronously inside another {{click}} event dispatch (such as clicking a <{label}> associated with a form control) are handled by [=is a nested click interaction=] and receive 0. User agents that dispatch keyboard-triggered {{contextmenu}} or {{click}} events outside the originating keyboard event's dispatch can still attribute them to that keyboard event provided the association is bounded (for example, restricted to activation/context-menu keys and cleared on the next rendering update) so later unrelated non-pointer {{click}} events do not inherit a stale [=interactionId=]. Because {{pointerup}} and {{contextmenu}} leave a pointer's entry in [=active pointer interaction map=] populated until a subsequent {{click}}, {{pointercancel}}, or {{pointerdown}}, keyboard- or accessibility-triggered {{contextmenu}} events are expected to carry a {{PointerEvent/pointerId}} less than 0 (typically -1) rather than a mouse pointer ID so they do not inherit an unrelated prior mouse [=interactionId=].
+</div>
+
+<div algorithm="compute keyboard interactionId">
+    To <dfn>compute keyboard interactionId</dfn> given a {{Window}} |window|, an {{Event}} |event|, and a {{PerformanceEventTiming}} |timingEntry|:
+
+    1. Let |type| be |event|'s {{Event/type}} attribute value.
+    1. [=Assert=] that |type| is {{keydown}}, {{keyup}}, {{compositionstart}}, or {{input}}.
+    1. Let |pendingKeyDowns| be |window|'s [=pending key downs=].
+    1. If |type| is {{keydown}}:
+        1. If |event|'s {{KeyboardEvent/isComposing}} attribute value is true, return 0.
+        1. Let |code| be |event|'s {{KeyboardEvent/keyCode}} attribute value.
+        1. If |pendingKeyDowns|[|code|] exists:
+            1. Let |previousKeyDownEntry| be |pendingKeyDowns|[|code|].
+            1. If |code| is not 229:
+                1. Let |interactionId| be the result of [=getting the next interactionId=] given |window|.
+                1. Set |previousKeyDownEntry|'s [=interactionId=] to |interactionId|.
+            1. Else:
+                1. Set |previousKeyDownEntry|'s [=interactionId=] to 0.
+        1. Set |pendingKeyDowns|[|code|] to |timingEntry|.
+        1. Return null.
+    1. If |type| is {{keyup}}:
+        1. If |event|'s {{KeyboardEvent/isComposing}} attribute value is true, return 0.
+        1. Let |code| be |event|'s {{KeyboardEvent/keyCode}} attribute value.
+        1. If |pendingKeyDowns|[|code|] does not exist, return 0.
+        1. Let |keyDownEntry| be |pendingKeyDowns|[|code|].
+        1. Let |interactionId| be the result of [=getting the next interactionId=] given |window|.
+        1. Set |keyDownEntry|'s [=interactionId=] to |interactionId|.
+        1. [=map/Remove=] |pendingKeyDowns|[|code|].
+        1. Return |interactionId|.
+    1. If |type| is {{compositionstart}}:
+        1. For each |entry| in the [=map/values=] of |pendingKeyDowns|:
+            1. Set |entry|'s [=interactionId=] to 0.
+        1. [=map/Clear=] |pendingKeyDowns|.
+        1. Return 0.
+    1. If |type| is {{input}}:
+        1. If |event| is not an instance of {{InputEvent}}, return 0.
+            Note: This check is done to exclude {{Event|Events}} for which the {{Event/type}} is {{input}} but that are not about modified text content.
+        1. If |event|'s {{InputEvent/isComposing}} attribute value is false, return 0.
+        1. Return the result of [=getting the next interactionId=] given |window|.
+    1. Return 0.
+</div>
+
+<div algorithm="is nested click interaction">
+    To determine if an {{Event}} |event| in a {{Window}} |window| <dfn>is a nested click interaction</dfn>:
+
+    1. If |event|'s {{Event/type}} is not {{click}}, return false.
+    1. [=list/For each=] |activeEntry| of |window|'s [=active Event Timing entries=]:
+        1. If |activeEntry|'s [=associated event=]'s {{Event/type}} is {{click}} and |activeEntry|'s [=interactionId=] is not null and is not 0, return true.
+    1. Return false.
+</div>
+
+<div algorithm="resolve pending pointerdown">
+    To <dfn>resolve pending pointerdown</dfn> given a {{Window}} |window| and a {{PerformanceEventTiming}} |pointerDownEntry|:
+
+    1. Let |newInteractionId| be the result of [=getting the next interactionId=] given |window|.
+    1. Set |pointerDownEntry|'s [=interactionId=] to |newInteractionId|.
+    1. Let |pointerId| be |pointerDownEntry|'s [=associated event=]'s {{PointerEvent/pointerId}}.
+    1. Set |window|'s [=active pointer interaction map=][|pointerId|] to |newInteractionId|.
+    1. [=map/Remove=] |window|'s [=pending pointerdown map=][|pointerId|].
+    1. Return |newInteractionId|.
+</div>
+
+<div algorithm="getting the next interactionId">
+    To <dfn export>get the next interactionId</dfn> given a {{Window}} |window|:
+    1. Increment |window|'s [=interaction count=] by 1.
+    1. Return |window|'s [=initial interactionId value=] plus (|window|'s [=interaction count=] times |window|'s [=interactionId increment=]).
 </div>
 
 Should add PerformanceEventTiming {#sec-should-add-performanceeventtiming}
