@@ -297,8 +297,10 @@ interface EventCounts {
 };
 </pre>
 
-The {{EventCounts}} object is a map where the keys are event {{Event/type|types}} and the values are the number of events that have been dispatched that are of that {{Event/type}}.
+The {{EventCounts}} object represents a read-only map where the keys are event {{Event/type|types}} and the values are the number of trusted events of that {{Event/type}} that have been dispatched.
 Only events whose {{Event/type}} is supported by {{PerformanceEventTiming}} entries (see section [[#sec-events-exposed]]) are counted via this map.
+
+An {{EventCounts}} object's [=map entries=] are its [=relevant global object=]'s [=Window/event counts=].
 
 Extensions to the {{Performance}} interface {#sec-extensions}
 ------------------------
@@ -311,7 +313,9 @@ partial interface Performance {
 };
 </pre>
 
-The {{Performance/eventCounts}} attribute's getter returns [=this=]'s [=relevant global object=]'s [=Window/event counts=].
+Each {{Performance}} object whose [=relevant global object=] is a {{Window}} has an associated <dfn for="Performance">eventCounts object</dfn>, which is a new {{EventCounts}} object created in its [=relevant realm=].
+
+The {{Performance/eventCounts}} attribute's getter returns [=this=]'s [=Performance/eventCounts object=].
 
 The {{Performance/interactionCount}} attribute's getter returns [=this=]'s [=relevant global object=]'s [=Window/interaction count=].
 
@@ -406,9 +410,8 @@ Each {{Window}} has the following associated concepts:
 
 * <dfn>last keydown interactionId</dfn>, an integer which is initially set to 0, representing the most recently assigned keyboard [=interactionId=] from a {{keydown}} event (used to associate subsequent {{keypress}} or un-nested {{input}} events when key matching is unavailable).
 
-* <dfn>event counts</dfn>, a [=map=] from strings to integers, which is initially empty.
+* <dfn>event counts</dfn>, a [=map=] from strings to integers, initially containing an entry mapping each event type supported by the user agent from the list described in [[#sec-events-exposed]] to 0.
     The keys in this map represent event types and the values represent the number of events that have been dispatched for that type.
-    Upon construction of a {{Performance}} object whose [=relevant global object=] is a {{Window}}, its [=event counts=] must be initialized to a map containing 0s for all event types that the user agent supports from the list described in [[#sec-events-exposed]].
 
 * <dfn export>interaction count</dfn>, an integer, initially 0, which counts the total number of distinct user interactions, for which there was a unique {{interactionId}} computed via [=computing interactionId=].
 
