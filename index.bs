@@ -79,7 +79,6 @@ urlPrefix: https://w3c.github.io/uievents/; spec: UIEVENTS;
     type: event; url: #event-type-compositionend; text: compositionend;
 urlPrefix: https://html.spec.whatwg.org/multipage/; spec: HTML;
     type: dfn; url: #event-loop-processing-model; text: event loop processing model;
-    type: dfn; url: webappapis.html#concept-task-document; for: task; text: document;
     type: dfn; url: imagebitmap-and-animations.html#list-of-animation-frame-callbacks; text: map of animation frame callbacks;
     type: event; url: #event-dnd-drag; text: drag;
     type: event; url: #event-dnd-dragstart; text: dragstart;
@@ -418,7 +417,7 @@ Each {{Window}} has the following associated concepts:
 </div>
 
 <div algorithm="additions to event loop">
-    In the <a data-cite="html#event-loop-processing-model">event loop processing model</a>, after performing a microtask checkpoint and setting |taskEndTime| for a task whose [=task/document=] |doc| is not null:
+    In the <a data-cite="html#event-loop-processing-model">event loop processing model</a>, after performing a microtask checkpoint and setting |taskEndTime| for a task, for each [=fully active=] {{Document}} |doc| whose [=relevant agent=]'s [=agent/event loop=] is this [=/event loop=] and whose [=relevant global object=]'s [=pending Event Timing entries=] is not [=list/empty=]:
     1. If the user agent believes that updating the rendering of |doc|'s [=node navigable=] would have no visible effect and |doc|'s [=map of animation frame callbacks=] [=map/is empty=], run the following steps:
         1. Let |fallbackTime| be the [=relative high resolution time=] given |taskEndTime| and |doc|'s [=relevant global object=].
         1. [=Record event timing fallback render time=] given |doc| and |fallbackTime|.
