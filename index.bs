@@ -10,7 +10,7 @@ Former Editor: Nicolás Peña Moreno, Google https://google.com, npm@chromium.or
 
 URL: https://w3c.github.io/event-timing/
 TR: https://www.w3.org/TR/event-timing/
-Repository: https://github.com/WICG/event-timing
+Repository: https://github.com/w3c/event-timing
 Test Suite: https://github.com/web-platform-tests/wpt/tree/master/event-timing
 Abstract: This document defines an API that provides web page authors with insights into the latency of certain events triggered by user interactions.
 Complain About: accidental-2119 yes
@@ -27,21 +27,15 @@ urlPrefix: https://w3c.github.io/performance-timeline/; spec: PERFORMANCE-TIMELI
         text: entryType; url: #dom-performanceentry-entrytype;
         text: startTime; url: #dom-performanceentry-starttime;
         text: duration; url: #dom-performanceentry-duration;
-    type: dfn; url: #dfn-register-a-performance-entry-type; text: register a performance entry type;
     type: dfn; url: #dfn-queue-a-performanceentry; text: queue the entry;
     type: attribute; for: PerformanceObserver;
         text: supportedEntryTypes; url: #supportedentrytypes-attribute;
-    type: method; for: PerformanceObserver;
-        text: observe(); url: #observe-method;
     type: dictionary; url: #performanceobserverinit-dictionary; text: PerformanceObserverInit;
     type: attribute; for: PerformanceObserverInit;
         text: entryTypes; url: #dom-performanceobserverinit-entrytypes;
         text: type; url: #dom-performanceobserverinit-type;
-    type: dfn; url: #dfn-performance-entry-buffer; text: performance entry buffer;
     type: interface; url: #the-performanceobserver-interface; text: PerformanceObserver;
-    type: dfn; for: PerformanceObserver; text: observer buffer; url: #dfn-observer-buffer;
     type: dfn; for: registered performance observer;
-        text: options list; url: #dfn-options-list;
         text: observer; url: #dfn-observer;
 urlPrefix: https://w3c.github.io/hr-time/; spec: HR-TIME-2;
     type: typedef; url: #idl-def-domhighrestimestamp; text: DOMHighResTimeStamp;
@@ -51,8 +45,6 @@ urlPrefix: https://w3c.github.io/hr-time/; spec: HR-TIME-2;
     type: dfn; text: current high resolution time; url: #dfn-current-high-resolution-time;
     type: attribute; for: WindowOrWorkerGlobalScope;
         text: performance; url: #dom-windoworworkerglobalscope-performance;
-urlPrefix: https://tc39.github.io/ecma262/; spec: ECMASCRIPT;
-    type: dfn; url: #sec-math.round; text: Math.round;
 urlPrefix: https://dom.spec.whatwg.org/; spec: DOM;
     type: attribute; for: Event;
         text: type; url: #dom-event-type;
@@ -72,6 +64,7 @@ urlPrefix: https://w3c.github.io/paint-timing/; spec: PAINT-TIMING;
     type: dfn; url: #mark-paint-timing; text: mark paint timing;
     type: dfn; url: #flush-paint-timings; text: flush paint timings;
     type: dfn; url: #paint-timing-eligible; text: paint-timing eligible;
+    type: dfn; url: #exposed-for-paint-timing; text: exposed for paint timing;
 urlPrefix: https://w3c.github.io/largest-contentful-paint/; spec: LCP;
     type: dfn; url: #largest-contentful-paint; text: Largest Contentful Paint;
 urlPrefix: https://w3c.github.io/uievents/; spec: UIEVENTS;
@@ -95,8 +88,6 @@ urlPrefix: https://html.spec.whatwg.org/multipage/; spec: HTML;
     type: event; url: #event-dnd-dragover; text: dragover;
     type: event; url: #event-dnd-drop; text: drop;
     type: event; url: #event-dnd-dragend; text: dragend;
-urlPrefix: https://w3c.github.io/paint-timing/; spec: PAINT-TIMING;
-    type: dfn; url: #exposed-for-paint-timing; text: exposed for paint timing
 </pre>
 
 Introduction {#sec-intro}
@@ -124,7 +115,7 @@ meaningful inputs without JavaScript listeners (such as CSS hover effects or bro
 and script cannot reliably measure presentation delay until the next paint.
 
 The Event Timing API solves these problems by having the user agent measure discrete input events automatically, whether or not event listeners are registered, and report entries for slow events (as well as the first user [=interaction=]).
-Each {{PerformanceEventTiming}} entry exposes {{startTime}}, {{processingStart}}, {{processingEnd}}, and total {{duration}} (with 8 millisecond granularity), allowing developers to inspect all three latency phases without adding event listeners.
+Each {{PerformanceEventTiming}} entry exposes {{startTime}}, {{processingStart}}, {{processingEnd}}, {{PaintTimingMixin}} timestamps ({{PaintTimingMixin/paintTime}}, {{PaintTimingMixin/presentationTime}}, and {{PaintTimingMixin/renderTime}}), and total {{duration}} (with 8 millisecond granularity), allowing developers to inspect all three latency phases without adding event listeners.
 
 </div>
 
@@ -186,8 +177,9 @@ The following example observes both "<code>first-input</code>" and slow "<code>e
             const inputDelay = entry.processingStart - entry.startTime;
             // Time spent running synchronous event handlers
             const processingDuration = entry.processingEnd - entry.processingStart;
-            // Approximate time from end of event handlers until the next paint
-            const presentationDelay = Math.max(0, entry.startTime + entry.duration - entry.processingEnd);
+            // Time from end of event handlers until the next paint (or fallback duration)
+            const endTime = entry.renderTime || entry.startTime + entry.duration;
+            const presentationDelay = Math.max(0, endTime - entry.processingEnd);
 
             const target = entry.targetSelector || 'unknown-target';
             console.log(entry.entryType, entry.name, entry.duration, {
@@ -368,11 +360,11 @@ Modifications to the DOM specification {#sec-modifications-DOM}
 
     Right after step 1, we add the following steps:
 
-    1. Let |timingEntry| be the result of [=initialize and record event timing processing start|initializing and recording event timing processing start=] given |event| and the [=current high resolution time=].
+    1. Let |timingEntry| be the result of [=initialize and record event timing processing start|initializing and recording event timing processing start=] given |event| and the [=current high resolution time=] given |event|'s [=relevant global object=].
 
     Right before the returning step of that algorithm, add the following step:
 
-    1. [=Record event timing processing end=] given |timingEntry|, <em>target</em>, and the [=current high resolution time=].
+    1. [=Record event timing processing end=] given |timingEntry|, <em>target</em>, and the [=current high resolution time=] given |event|'s [=relevant global object=].
 </div>
 
 Note: If a user agent skips the [=event dispatch algorithm=], it can still choose to include an entry for that {{Event}}.
@@ -754,8 +746,8 @@ https://w3c.github.io/timing-entrytypes-registry/#dfn-should-add-entry>registry<
 <div algorithm="should add PerformanceEventTiming">
     To <dfn export>should add PerformanceEventTiming</dfn> given a {{PerformanceEventTiming}} |entry| and an optional {{PerformanceObserverInit}} |options|:
 
-    1. If |entry|'s {{entryType}} attribute value equals to "<code>first-input</code>", return true.
-    1. Assert that |entry|'s {{entryType}} attribute value equals "<code>event</code>".
+    1. If |entry|'s {{entryType}} attribute value is "<code>first-input</code>", return true.
+    1. [=Assert=] that |entry|'s {{entryType}} attribute value is "<code>event</code>".
     1. Let |minDuration| be computed as follows:
         1. If |options| is not present or if |options|'s {{PerformanceObserverInit/durationThreshold}} is not present, let |minDuration| be 104.
         1. Otherwise, let |minDuration| be the maximum between 16 and |options|'s {{PerformanceObserverInit/durationThreshold}} value.
