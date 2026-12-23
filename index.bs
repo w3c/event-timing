@@ -480,10 +480,8 @@ Initialize and record event timing processing start {#sec-init-event-timing}
     1. [=Assert=] that |eventCounts| [=map/contains=] |type|.
     1. [=map/Set=] |eventCounts|[|type|] to |eventCounts|[|type|] + 1.
 
-    1. If |window|'s [=has dispatched input event=] is false and |timingEntry|'s [=interactionId=] is null or not 0, run the following steps:
-        1. Set |window|'s [=has dispatched input event=] to true.
-
-        Note: [=has dispatched input event=] is set to true as soon as an interactive event is initialized. For {{pointerdown}} entries, [=interactionId=] is still unknown (null) at this point, but downstream consumers (such as [=Largest Contentful Paint=]) treat both pointer interactions and scroll as input anyway.
+    1. If |timingEntry|'s [=interactionId=] is null or not 0:
+        1. [=Mark interaction dispatch start=] given |window| and |timingEntry|.
 
     1. Return |timingEntry|.
 </div>
@@ -505,6 +503,35 @@ Record event timing processing end {#sec-record-processing-end}
 
     1. Set |timingEntry|'s [=eventTarget=] to |target|.
     1. Set |timingEntry|'s [=target selector=] to the result of [=generate a CSS selector=] given |target|.
+    1. If |timingEntry|'s [=interactionId=] is null or not 0:
+        1. [=Mark interaction dispatch end=] given |window| and |timingEntry|.
+</div>
+
+Mark interaction dispatch {#sec-mark-interaction-dispatch}
+--------------------------------------------------------
+
+<div algorithm="mark interaction dispatch start">
+    To <dfn export>mark interaction dispatch start</dfn> given a {{Window}} |window| and a {{PerformanceEventTiming}} |timingEntry|:
+
+    1. Set |window|'s [=has dispatched input event=] to true.
+
+        Note: [=has dispatched input event=] is set to true as soon as an interactive event is initialized. For {{pointerdown}} entries, [=interactionId=] is still unknown (null) at this point, but downstream consumers (such as [=Largest Contentful Paint=]) treat both pointer interactions and scroll as input anyway.
+
+    1. Perform any specification-defined steps for downstream observers of interaction dispatch start given |window| and |timingEntry|.
+
+    Note: Downstream performance specifications observing discrete user interaction dispatch (such as [=Largest Contentful Paint=], Container Timing, Soft Navigations, and Layout Instability—or a shared [[PAINT-TIMING]] "input or scroll" observer) can hook into this algorithm to react at processing start with access to |timingEntry|'s [=associated event=], [=processing start timestamp=], and [=interactionId=], as well as |window|'s [=interaction count=].
+
+    Issue(w3c/event-timing#190): Decide which downstream specifications should be invoked directly from [=mark interaction dispatch start=] (mirroring [[PAINT-TIMING]]'s [=mark paint timing=]), how user-initiated scroll integrates alongside discrete interactions (see <a href="https://github.com/w3c/largest-contentful-paint/issues/105">w3c/largest-contentful-paint#105</a>), and how Layout Instability's scroll/flick exclusion interacts with {{pointerdown}} before {{pointercancel}} (see <a href="https://github.com/w3c/event-timing/issues/169">w3c/event-timing#169</a>).
+</div>
+
+<div algorithm="mark interaction dispatch end">
+    To <dfn export>mark interaction dispatch end</dfn> given a {{Window}} |window| and a {{PerformanceEventTiming}} |timingEntry|:
+
+    1. Perform any specification-defined steps for downstream observers of interaction dispatch end given |window| and |timingEntry|.
+
+    Note: Downstream specifications that scope state across an interaction event's dispatch (such as Soft Navigations) can hook into this algorithm as a pair with [=mark interaction dispatch start=], with access to |timingEntry|'s [=processing end timestamp=], [=eventTarget=], and [=target selector=].
+
+    Issue(w3c/event-timing#190): While {{pointerdown}}'s [=interactionId=] remains deferred (null until {{pointerup}} or {{pointercancel}}), a synchronous cancellation during dispatch could resolve [=interactionId=] to 0 before [=record event timing processing end=]; once <a href="https://github.com/w3c/event-timing/issues/169">w3c/event-timing#169</a> makes [=interactionId=] immutable at processing start, start/end invocations will always be strictly paired.
 </div>
 
 Report event timing {#sec-report-event-timing}
