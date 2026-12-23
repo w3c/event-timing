@@ -80,6 +80,10 @@ urlPrefix: https://w3c.github.io/uievents/; spec: UIEVENTS;
 urlPrefix: https://html.spec.whatwg.org/multipage/; spec: HTML;
     type: dfn; url: #event-loop-processing-model; text: event loop processing model;
     type: dfn; url: imagebitmap-and-animations.html#list-of-animation-frame-callbacks; text: map of animation frame callbacks;
+    type: dfn; url: interaction.html#focus-update-steps; text: focus update steps;
+    type: dfn; url: interaction.html#currently-focused-area-of-a-top-level-traversable; text: currently focused area of a top-level traversable;
+    type: dfn; url: interaction.html#focusable-area; text: focusable area;
+    type: dfn; url: interaction.html#dom-anchor; text: DOM anchor;
     type: event; url: #event-dnd-drag; text: drag;
     type: event; url: #event-dnd-dragstart; text: dragstart;
     type: event; url: #event-dnd-dragenter; text: dragenter;
@@ -403,7 +407,7 @@ Each {{Window}} has the following associated concepts:
 
 * <dfn>pending pointerdown map</dfn>, a [=map=] from {{PointerEvent/pointerId}} integers to {{PerformanceEventTiming}} objects, representing {{pointerdown}} entries waiting for a subsequent {{pointerup}}, {{pointercancel}}, {{contextmenu}}, or {{click}} with the same {{PointerEvent/pointerId}} to determine their [=interactionId=], which is initially empty.
 
-    Issue(w3c/event-timing#169): Because [=flush Event Timing entries=] stalls on any entry whose [=interactionId=] is still null, an orphaned entry in the [=pending pointerdown map=] blocks subsequent Event Timing entries from flushing if no closing event ever arrives for that {{PointerEvent/pointerId}} (for example, when a pointer is released over another frame or outside the window after losing focus or capture, or interrupted by a modal dialog). User agents must ensure pending {{pointerdown}} entries are eventually resolved in such cases (e.g., on page hide), and we intend to eliminate this deferred state altogether by assigning {{pointerdown}}'s [=interactionId=] eagerly.
+    Issue(w3c/event-timing#169): Because [=flush Event Timing entries=] stalls on any entry whose [=interactionId=] is still null, an entry in the [=pending pointerdown map=] blocks subsequent Event Timing entries from flushing until a closing event arrives (or [=reset Event Timing interaction state=] runs on visibility change or [=system focus=] loss). Even with visibility-change and [=system focus=] resets, held pointers or pointers interrupted without [=system focus=] loss (for example, losing capture or opening a modal dialog) can still delay or stall flushing; we intend to eliminate this deferred state altogether by assigning {{pointerdown}}'s [=interactionId=] eagerly.
 
 * <dfn>active key interaction map</dfn>, a [=map=] from {{KeyboardEvent/keyCode}} integers to [=interactionId=] integers, representing the assigned [=interactionId=] for keys with an active {{keydown}} that may still dispatch a matching {{keypress}} or {{keyup}}, which is initially empty.
 
@@ -429,10 +433,22 @@ Issue(w3c/paint-timing#147): This overlaps with Long Animation Frames' task-end 
 <div algorithm="additions to visibility change">
     Whenever a {{Document}} |doc|'s [=Document/visibility state=] becomes "<code>hidden</code>" or |doc| ceases to be [=fully active=], run the following steps:
     1. [=Record event timing fallback render time=] given |doc| and the [=current high resolution time=] given |doc|'s [=relevant global object=].
+    1. [=Reset Event Timing interaction state=] given |doc|'s [=relevant global object=].
     1. [=Flush Event Timing entries=] given |doc| and « ».
 </div>
 
 Note: Fallback-timed entries leave {{PaintTimingMixin/paintTime}} and {{PaintTimingMixin/renderTime}} at 0 and {{PaintTimingMixin/presentationTime}} at null. See <a href="https://github.com/w3c/event-timing/issues/129">w3c/event-timing#129</a> for additional non-render fallback triggers (such as modal dialogs and native context menus).
+
+<div algorithm="additions to focus update steps">
+    Whenever the [=currently focused area of a top-level traversable=] changes from a [=focusable area=] whose [=DOM anchor=]'s [=node document=] is a {{Document}} |doc| to null or to a [=focusable area=] whose [=DOM anchor=]'s [=node document=] is not |doc| (for example, during HTML's [=focus update steps=], including focus moving between an ancestor and a descendant {{Document}}), run the following step:
+    1. [=Reset Event Timing keyboard state=] given |doc|'s [=relevant global object=].
+
+    Whenever a [=/top-level traversable=] loses [=system focus=], for each [=fully active=] {{Document}} |doc| whose [=node navigable=]'s [=navigable/top-level traversable=] is that [=/top-level traversable=], run the following steps:
+    1. [=Reset Event Timing interaction state=] given |doc|'s [=relevant global object=].
+    1. [=Flush Event Timing entries=] given |doc| and « ».
+</div>
+
+Note: Moving focus to another {{Document}} within the same [=/top-level traversable=] only resets keyboard tracking, because pointer events continue to be targeted by hit-testing or capture rather than keyboard focus (for example, when a {{pointerdown}} or {{mousedown}} handler focuses an <{iframe}>, releasing the pointer over the original {{Document}} still dispatches the matching {{pointerup}} and {{click}} there). Losing [=system focus=] resets both keyboard and pointer tracking across every [=fully active=] {{Document}} in that [=/top-level traversable=] (including unfocused subframes) and commits any pending {{pointerdown}} entries to new [=interactionId=] values (since no {{pointercancel}} occurred) so missed {{keyup}} or {{pointerup}} events cannot leak stale [=interactionId=] values or stall [=flush Event Timing entries=]. Unlike becoming "<code>hidden</code>", losing focus does not record a [=fallback render time=] because the {{Document}} might still be visible and painting.
 
 Modifications to the Performance Timeline specification {#sec-modifications-perf-timeline}
 --------------------------------------------------------
@@ -572,7 +588,7 @@ Flush Event Timing entries {#sec-flush-entries}
 <div algorithm="Flush Event Timing entries">
     To <dfn export>flush Event Timing entries</dfn> given a {{Document}} |doc| and a [=list=] of {{PerformanceEventTiming}} objects |entries|:
 
-    Note: This is called from [[PAINT-TIMING]]'s [=flush paint timings=] algorithm (and with an empty list after recording a [=fallback render time=]).
+    Note: This is called from [[PAINT-TIMING]]'s [=flush paint timings=] algorithm (and with an empty list after recording a [=fallback render time=] or [=reset Event Timing interaction state|resetting Event Timing interaction state=]).
 
     1. Let |window| be |doc|'s [=relevant global object=].
     1. Let |pending| be |window|'s [=pending Event Timing entries=].
@@ -764,6 +780,23 @@ Compute interactionId {#sec-compute-interaction-id}
     1. Set |window|'s [=active pointer interaction map=][|pointerId|] to |newInteractionId|.
     1. [=map/Remove=] |window|'s [=pending pointerdown map=][|pointerId|].
     1. Return |newInteractionId|.
+</div>
+
+<div algorithm="reset Event Timing keyboard state">
+    To <dfn>reset Event Timing keyboard state</dfn> given a {{Window}} |window|:
+
+    1. [=map/Clear=] |window|'s [=active key interaction map=].
+    1. Set |window|'s [=last keydown interactionId=] to 0.
+</div>
+
+<div algorithm="reset Event Timing interaction state">
+    To <dfn>reset Event Timing interaction state</dfn> given a {{Window}} |window|:
+
+    1. [=Reset Event Timing keyboard state=] given |window|.
+    1. [=list/For each=] |entry| of the [=map/values=] of |window|'s [=pending pointerdown map=]:
+        1. Set |entry|'s [=interactionId=] to the result of [=getting the next interactionId=] given |window|.
+    1. [=map/Clear=] |window|'s [=pending pointerdown map=].
+    1. [=map/Clear=] |window|'s [=active pointer interaction map=].
 </div>
 
 <div algorithm="getting the next interactionId">
