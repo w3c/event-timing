@@ -462,6 +462,8 @@ Initialize and record event timing processing start {#sec-init-event-timing}
     1. Let |window| be |event|'s [=relevant global object=].
     1. If |window| does not [=implement=] {{Window}}, return null.
 
+        Note: Under HTML's [=pause=] steps, a paused [=/event loop=] does not run further tasks. User agents that implement [=pause=] (for example, for modal dialogs or printing) using nested event loops are expected not to record Event Timing entries for events dispatched to (or dropped by) a paused {{Window}}.
+
     1. Let |timingEntry| be a new {{PerformanceEventTiming}} object with |event|'s [=relevant realm=].
     1. Set |timingEntry|'s [=associated event=] to |event|.
     1. Set |timingEntry|'s [=entry type=] to "<code>event</code>".
@@ -538,8 +540,11 @@ Report event timing {#sec-report-event-timing}
     Note: This is called from [[PAINT-TIMING]]'s [=mark paint timing=] algorithm for [=paint-timing eligible=] documents.
 
     1. Let |window| be |doc|'s [=relevant global object=].
+    1. [=Assert=]: |window|'s [=active Event Timing entries=] [=list/is empty=].
+
+        Note: Under HTML's [=event loop processing model=], [=mark paint timing=] runs in its own rendering task after any prior event dispatch has finished. User agents that implement [=pause=] (for example, for modal dialogs or printing) using nested event loops are expected not to invoke [=mark paint timing=] for a paused {{Window}} while an event is still active.
+
     1. [=list/For each=] |timingEntry| of |window|'s [=pending Event Timing entries=]:
-        1. If |window|'s [=active Event Timing entries=] [=list/contains=] |timingEntry|, break.
         1. If |timingEntry|'s [=PaintTimingMixin/paint timing info=] is not null or |timingEntry|'s [=fallback render time=] is not null, [=iteration/continue=].
         1. [=Queue a paint-timed PerformanceEntry=] given |timingEntry|.
 </div>
@@ -550,11 +555,14 @@ Record event timing fallback render time {#sec-record-render-time}
 <div algorithm="record event timing fallback render time">
     To <dfn export>record event timing fallback render time</dfn> given a {{Document}} |doc| and a {{DOMHighResTimeStamp}} |fallbackTimestamp|:
 
-    Note: This is called when pending entries do not receive a paint time (for example, at task end, on visibility change, or from [[PAINT-TIMING]]'s [=mark paint timing=] for documents that are not [=paint-timing eligible=]).
+    Note: This is called when pending entries do not receive a paint time (for example, at task end, on visibility change or detachment, or from [[PAINT-TIMING]]'s [=mark paint timing=] for documents that are not [=paint-timing eligible=]).
 
     1. Let |window| be |doc|'s [=relevant global object=].
     1. [=list/For each=] |timingEntry| of |window|'s [=pending Event Timing entries=]:
         1. If |window|'s [=active Event Timing entries=] [=list/contains=] |timingEntry|, break.
+
+            Note: Unlike [=report event timing=], this algorithm can run synchronously while an event is still dispatching (for example, when a {{Document}} ceases to be [=fully active=] during an event listener). Breaking at the first active entry avoids assigning a [=fallback render time=] before [=record event timing processing end=] runs and preserves FIFO order in [=flush Event Timing entries=].
+
         1. If |timingEntry|'s [=PaintTimingMixin/paint timing info=] is not null or |timingEntry|'s [=fallback render time=] is not null, [=iteration/continue=].
         1. Set |timingEntry|'s [=fallback render time=] to |fallbackTimestamp|.
 </div>
