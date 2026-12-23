@@ -790,14 +790,21 @@ Target Selectors {#sec-target-selectors}
 
 <div algorithm="generate a CSS selector">
     To <dfn export>generate a CSS selector</dfn> given an {{EventTarget}} |target|, run the following steps:
-    1. If |target| is a {{Node}}, run the following steps:
-        1. Let |selector| be a string with an initial value of |target|'s {{Node/nodeName}}.
-        1. If |target| is an {{Element}}, run the following steps:
-            1. If |target| has an <code>id</code> attribute, set |selector| to the [=concatenate|concatenation=] of « |selector|, "#", the value of the `id` attribute ».
-            1. Otherwise, if |target| has a <code>src</code> attribute, set |selector| to the [=concatenate|concatenation=] of « |selector|, "[src=", the value of the `src` attribute, "]" ».
-        1. Return |selector|.
-    1. Otherwise, return an empty string.
+    1. If |target| does not [=implement=] {{Node}}, return the empty string.
+    1. If |target|'s [=tree/root=] is a {{ShadowRoot}}, return the empty string.
+    1. Let |selector| be |target|'s {{Node/nodeName}}.
+    1. If |target| [=implements=] {{Element}}:
+        1. Let |id| be the result of [=get an attribute value|getting an attribute value=] given |target| and "<code>id</code>".
+        1. If |id| is not the empty string, set |selector| to the [=concatenate|concatenation=] of « |selector|, "#", |id| ».
+        1. Otherwise:
+            1. Let |src| be the result of [=get an attribute value|getting an attribute value=] given |target| and "<code>src</code>".
+            1. If |src| is not the empty string, set |selector| to the [=concatenate|concatenation=] of « |selector|, "[src=", |src|, "]" ».
+    1. Return |selector|.
 </div>
+
+Note: For composed events dispatched inside a [=shadow tree=], the [=event dispatch algorithm=] already [=retarget|retargets=] the target to the outermost shadow host before [=record event timing processing end=] runs, so both {{PerformanceEventTiming/target}} and {{PerformanceEventTiming/targetSelector}} report the host. The {{ShadowRoot}} check above only applies when the target remains inside a [=shadow tree=] (for example, non-composed events or intra-shadow {{mouseover}}/{{mouseout}} transitions where propagation stops at the shadow boundary and {{PerformanceEventTiming/target}} returns null). Unlike {{PerformanceEventTiming/target}}'s getter (which checks [=exposed for paint timing=] and returns null for disconnected nodes), [=generate a CSS selector=] intentionally still produces a selector for disconnected light-DOM nodes (for example, a button removed by its own {{click}} handler).
+
+Issue(w3c/event-timing#201): Some event types reported to Event Timing are not composed or stop propagating at a shadow boundary (for example, {{mouseenter}}/{{mouseleave}} or intra-shadow {{mouseover}}/{{mouseout}}), leaving {{PerformanceEventTiming/target}} null and {{PerformanceEventTiming/targetSelector}} empty. Consider explicitly [=retarget|retargeting=] such targets to the outermost shadow host in [=record event timing processing end=] so they can still be attributed to the host component.
 
 Security & privacy considerations {#priv-sec}
 ===============================================
