@@ -772,23 +772,35 @@ Target Selectors {#sec-target-selectors}
 Security & privacy considerations {#priv-sec}
 ===============================================
 
+Timestamps and granularity {#priv-sec-timestamps}
+-------------------------------------------------
+
 We would not like to introduce more high resolution timers to the web platform due to the security concerns entailed by such timers.
 Event handler timestamps have the same accuracy as {{Performance/now()|performance.now()}}.
 Since {{processingStart}} and {{processingEnd}} could be computed without using this API,
 exposing these attributes does not produce new attack surfaces.
-Thus, {{duration}} is the only one which requires further consideration.
 
-The {{duration}} has an 8 millisecond granularity (it is computed as such by performing rounding).
-Thus, a high resolution timer cannot be produced from these timestamps.
-However, it does introduce new information that is not readily available to web developers: the time pixels draw after an event has been processed.
-We do not find security or privacy concerns with exposing the timestamp, especially given its granularity.
-In an effort to expose the minimal amount of new information that is useful, we decided to pick 8 milliseconds as the granularity.
-This allows relatively precise timing even for 120Hz displays.
+{{PerformanceEventTiming}} also includes {{PaintTimingMixin}}, exposing {{PaintTimingMixin/paintTime}}, {{PaintTimingMixin/presentationTime}}, and {{PaintTimingMixin/renderTime}} for painted frames (and leaving them at 0 / null / 0 for fallback-timed entries).
+In particular, {{PaintTimingMixin/presentationTime}} and {{PaintTimingMixin/renderTime}} expose when pixels are drawn after an event has been processed, which is not directly observable from script alone.
+To mitigate cross-origin timing attacks, [[PAINT-TIMING]] coarsens {{PaintTimingMixin/presentationTime}} to the next multiple of 4 milliseconds (or coarser) unless the document is [=environment settings object/cross-origin isolated capability|cross-origin isolated=]; see <a href="https://w3c.github.io/paint-timing/#sec-security">Paint Timing's Security &amp; privacy considerations</a> for full details.
 
-The choice of 104ms as the default cutoff value for the {{duration}} is just the first multiple of 8 greater than 100ms.
-An event whose rounded duration is greater than or equal to 104ms will have its pre-rounded duration greater than or equal to 100ms.
-Such events are not handled within 100ms and will likely negatively impact user experience.
+The {{duration}} attribute additionally has an 8 millisecond granularity (computed by rounding to the nearest 8ms), which allows measuring responsiveness even on 120Hz displays while avoiding exposing finer-grained presentation timing through {{duration}} alone (see <a href="https://github.com/w3c/event-timing/issues/168">w3c/event-timing#168</a> for evaluating 8ms rounding alongside {{PaintTimingMixin}}).
 
-The choice of 16ms as the minimum value allowed for {{PerformanceObserverInit/durationThreshold}} is because it enables the typical use-case of
-making sure that the response is smooth. In 120Hz displays, a response that skips more than a single frame will be at least 16ms, so the entry
-corresponding to this user input will be surfaced in the API under the minimum value.
+The choice of 104ms as the default cutoff value for {{duration}} is the first multiple of 8 greater than 100ms.
+An event whose rounded duration is greater than or equal to 104ms has a pre-rounded duration greater than or equal to 100ms,
+meaning it was not handled within 100ms and is likely to negatively impact user experience.
+
+The choice of 16ms as the minimum value allowed for {{PerformanceObserverInit/durationThreshold}} enables measuring whether responses remain smooth.
+On 120Hz displays, a response that skips more than a single frame takes at least 16ms, so the corresponding entry is surfaced under the minimum threshold.
+
+Interaction identifiers and cross-origin isolation {#priv-sec-interactionid}
+----------------------------------------------------------------------------
+
+Each {{Window}} initializes its [=initial interactionId value=] to a random integer between 100 and 10000 and increments {{interactionId}} values by a user-agent-chosen [=interactionId increment=].
+User agents are expected not to share interaction counters or [=initial interactionId value=] across different {{Window}} objects, preventing cross-origin frames from inferring user interaction counts or activity in another origin.
+
+Target exposure {#priv-sec-target}
+----------------------------------
+
+{{PerformanceEventTiming/target}} is gated on [=exposed for paint timing=], preventing exposure of disconnected nodes or nodes inside a [=shadow tree=].
+{{PerformanceEventTiming/targetSelector}} is captured eagerly at [=record event timing processing end|processing end=] so detached light-DOM targets remain identifiable, while avoiding leaking internal nodes across shadow-tree boundaries.
