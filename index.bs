@@ -667,7 +667,7 @@ Compute interactionId {#sec-compute-interaction-id}
 
     1. If |type| is {{pointerdown}}:
         1. If |pendingPointerDowns|[|pointerId|] exists:
-            1. Set |pendingPointerDowns|[|pointerId|]'s [=interactionId=] to 0.
+            1. Set |pendingPointerDowns|[|pointerId|]'s [=interactionId=] to the result of [=getting the next interactionId=] given |window|.
         1. Set |pendingPointerDowns|[|pointerId|] to |timingEntry|.
         1. [=map/Remove=] |activePointerInteractions|[|pointerId|].
 
