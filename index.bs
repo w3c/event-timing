@@ -350,6 +350,22 @@ The Event Timing API exposes timing information only for certain events.
     1. Return false.
 </div>
 
+<div algorithm="considered for interactionId">
+    To determine if an {{Event}} |event| should be <dfn export>considered for interactionId</dfn>, run the following steps:
+    1. If |event|'s {{Event/isTrusted}} attribute value is false, return false.
+    1. If |event|'s {{Event/type}} is one of the following:
+    <!-- MouseEvents -->
+        {{click}}, {{contextmenu}},
+    <!-- PointerEvents -->
+        {{pointerdown}}, {{pointerup}}, {{pointercancel}},
+    <!-- KeyboardEvents -->
+        {{keydown}}, {{keypress}}, {{keyup}},
+    <!-- InputEvents -->
+        {{input}},
+        return true.
+    1. Return false.
+</div>
+
 Note: {{mousemove}}, {{pointermove}}, {{pointerrawupdate}}, {{touchmove}}, {{wheel}}, and {{drag}} are excluded because these are "continuous" events.
 The current API does not have enough guidance on how to count and aggregate these events to obtain meaningful performance metrics based on entries.
 Therefore, these event types are not exposed.
@@ -633,9 +649,8 @@ Compute interactionId {#sec-compute-interaction-id}
 <div algorithm="compute interactionId">
     To <dfn export>compute interactionId</dfn> given an {{Event}} |event| and a {{PerformanceEventTiming}} |timingEntry|:
 
-    1. If |event|'s {{Event/isTrusted}} attribute value is false, return 0.
+    1. If |event| should not be [=considered for interactionId=], return 0.
     1. Let |type| be |event|'s {{Event/type}} attribute value.
-    1. If |type| is not one among {{keydown}}, {{keypress}}, {{keyup}}, {{input}}, {{pointerdown}}, {{pointercancel}}, {{pointerup}}, {{click}}, or {{contextmenu}}, return 0.
 
     1. Let |window| be |event|'s [=relevant global object=].
 
