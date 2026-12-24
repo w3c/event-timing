@@ -37,14 +37,6 @@ urlPrefix: https://w3c.github.io/performance-timeline/; spec: PERFORMANCE-TIMELI
     type: interface; url: #the-performanceobserver-interface; text: PerformanceObserver;
     type: dfn; for: registered performance observer;
         text: observer; url: #dfn-observer;
-urlPrefix: https://w3c.github.io/hr-time/; spec: HR-TIME-2;
-    type: typedef; url: #idl-def-domhighrestimestamp; text: DOMHighResTimeStamp;
-    type: interface; url: #dom-performance; text: Performance;
-    type: method; for:Performance;
-        text: now(); url: #dom-performance-now;
-    type: dfn; text: current high resolution time; url: #dfn-current-high-resolution-time;
-    type: attribute; for: WindowOrWorkerGlobalScope;
-        text: performance; url: #dom-windoworworkerglobalscope-performance;
 urlPrefix: https://dom.spec.whatwg.org/; spec: DOM;
     type: attribute; for: Event;
         text: type; url: #dom-event-type;
@@ -52,19 +44,6 @@ urlPrefix: https://dom.spec.whatwg.org/; spec: DOM;
         text: cancelable; url: #dom-event-cancelable;
         text: isTrusted; url: #dom-event-istrusted;
     type: dfn; url: #concept-event-dispatch; text: event dispatch algorithm
-urlPrefix: https://w3c.github.io/pointerevents/; spec: POINTEREVENTS;
-    type: event; url: #dfn-pointerup; text: pointerup;
-urlPrefix: https://w3c.github.io/touch-events/; spec: TOUCH-EVENTS;
-    type: interface; url: #touchevent-interface; text: TouchEvent;
-    type: event; url: #the-touchstart-event; text: touchstart;
-    type: event; url: #the-touchend-event; text: touchend;
-    type: event; url: #the-touchmove-event; text: touchmove;
-    type: event; url: #the-touchcancel-event; text: touchcancel;
-urlPrefix: https://w3c.github.io/paint-timing/; spec: PAINT-TIMING;
-    type: dfn; url: #mark-paint-timing; text: mark paint timing;
-    type: dfn; url: #flush-paint-timings; text: flush paint timings;
-    type: dfn; url: #paint-timing-eligible; text: paint-timing eligible;
-    type: dfn; url: #exposed-for-paint-timing; text: exposed for paint timing;
 urlPrefix: https://w3c.github.io/largest-contentful-paint/; spec: LCP;
     type: dfn; url: #largest-contentful-paint; text: Largest Contentful Paint;
 urlPrefix: https://w3c.github.io/uievents/; spec: UIEVENTS;
@@ -428,7 +407,7 @@ Each {{Window}} has the following associated concepts:
         1. [=Flush Event Timing entries=] given |doc| and « ».
 </div>
 
-Issue(w3c/paint-timing#147): This overlaps with Long Animation Frames' task-end "no visible effect" check; consider sharing a common hook (see also <a href="https://github.com/w3c/long-animation-frames/issues/32">w3c/long-animation-frames#32</a>).
+Note: This overlaps with Long Animation Frames' task-end "no visible effect" check (see <a href="https://github.com/w3c/long-animation-frames/issues/32">w3c/long-animation-frames#32</a>).
 
 <div algorithm="additions to visibility change">
     Whenever a {{Document}} |doc|'s [=Document/visibility state=] becomes "<code>hidden</code>" or |doc| ceases to be [=fully active=], run the following steps:
