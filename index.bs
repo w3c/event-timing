@@ -358,15 +358,22 @@ Modifications to the DOM specification {#sec-modifications-DOM}
 <em>This section will be removed once [[DOM]] has been modified.</em>
 
 <div algorithm="additions to event dispatch">
-    We modify the [=event dispatch algorithm=] given |event| as follows.
+    We modify the [=event dispatch algorithm=] given |event| and |target| as follows.
 
     Right after step 1, we add the following steps:
 
-    1. Let |timingEntry| be the result of [=initialize and record event timing processing start|initializing and recording event timing processing start=] given |event| and the [=current high resolution time=] given |event|'s [=relevant global object=].
+    1. Let |processingStartTimestamp| be the [=current high resolution time=] given |event|'s [=relevant global object=].
+    1. Let |timingEntry| be the result of [=initialize and record event timing processing start|initializing and recording event timing processing start=] given |event| and |processingStartTimestamp|.
+    1. If |target|'s [=relevant global object=] is a {{Window}} object, |event|'s {{Event/type}} is {{Document/scroll}}, and |event|'s {{Event/isTrusted}} is true:
+        1. [=Mark user-initiated scroll=] given |target|'s [=relevant global object=] and |processingStartTimestamp|.
+
+        Note: Scroll events do not produce {{PerformanceEventTiming}} entries. This check provides a shared user-initiated scroll signal for downstream specifications (such as [=Largest Contentful Paint=], Container Timing, and Soft Navigations) alongside [=Window/last interaction start time=] so they do not each patch [[DOM]] [=event dispatch algorithm|event dispatch=] separately.
+
+        Issue(w3c/largest-contentful-paint#105): Only user-initiated scrolls (not programmatic scrolls such as `scrollTo()` or `scrollLeft`) are intended to trigger [=mark user-initiated scroll=]. Once [[DOM]] or [[CSSOM-VIEW]] defines a concept for user-initiated scroll events, this check is expected to be updated to use it.
 
     Right before the returning step of that algorithm, add the following step:
 
-    1. [=Record event timing processing end=] given |timingEntry|, <em>target</em>, and the [=current high resolution time=] given |event|'s [=relevant global object=].
+    1. [=Record event timing processing end=] given |timingEntry|, |target|, and the [=current high resolution time=] given |event|'s [=relevant global object=].
 </div>
 
 Note: If a user agent skips the [=event dispatch algorithm=], it can still choose to include an entry for that {{Event}}.
@@ -386,7 +393,9 @@ Each {{Window}} has the following associated concepts:
 
 * <dfn>ready Event Timing entries</dfn>, a [=list=] of {{PerformanceEventTiming}} objects whose [=PaintTimingMixin/paint timing info=] or [=fallback render time=] has been flushed, waiting in FIFO order for any leading entry whose [=interactionId=] is null to resolve before being queued, which is initially empty.
 
-* <dfn export id="has-dispatched-input-event">has dispatched input event</dfn>, a boolean which is initially set to false.
+* A <dfn export>last interaction start time</dfn>, a {{DOMHighResTimeStamp}} or null, initially null.
+
+* A <dfn export>last user scroll time</dfn>, a {{DOMHighResTimeStamp}} or null, initially null.
 
 * <dfn>has queued first-input</dfn>, a boolean which is initially set to false.
 
@@ -478,7 +487,7 @@ Initialize and record event timing processing start {#sec-init-event-timing}
     1. Set |timingEntry|'s [=associated event=] to |event|.
     1. Set |timingEntry|'s [=entry type=] to "<code>event</code>".
     1. Set |timingEntry|'s [=processing start timestamp=] to |processingStartTimestamp|.
-    1. Set |timingEntry|'s [=interactionId=] to the result of [=compute interactionId=] given |event| and |timingEntry|.
+    1. Set |timingEntry|'s [=interactionId=] to the result of [=compute interactionId=] given |event|, |timingEntry|, and |processingStartTimestamp|.
     1. [=list/Append=] |timingEntry| to |window|'s [=active Event Timing entries=].
     1. [=list/Append=] |timingEntry| to |window|'s [=pending Event Timing entries=].
 
@@ -520,15 +529,9 @@ Mark interaction dispatch {#sec-mark-interaction-dispatch}
 <div algorithm="mark interaction dispatch start">
     To <dfn export>mark interaction dispatch start</dfn> given a {{Window}} |window| and a {{PerformanceEventTiming}} |timingEntry|:
 
-    1. Set |window|'s [=has dispatched input event=] to true.
-
-        Note: [=has dispatched input event=] is set to true as soon as an interactive event is initialized. For {{pointerdown}} entries, [=interactionId=] is still unknown (null) at this point, but downstream consumers (such as [=Largest Contentful Paint=]) treat both pointer interactions and scroll as input anyway.
-
     1. Perform any specification-defined steps for downstream observers of interaction dispatch start given |window| and |timingEntry|.
 
-    Note: Downstream performance specifications observing discrete user interaction dispatch (such as [=Largest Contentful Paint=], Container Timing, Soft Navigations, and Layout Instability—or a shared [[PAINT-TIMING]] "input or scroll" observer) can hook into this algorithm to react at processing start with access to |timingEntry|'s [=associated event=], [=processing start timestamp=], and [=interactionId=], as well as |window|'s [=interaction count=].
-
-    Issue(w3c/event-timing#190): Decide which downstream specifications should be invoked directly from [=mark interaction dispatch start=] (mirroring [[PAINT-TIMING]]'s [=mark paint timing=]), how user-initiated scroll integrates alongside discrete interactions (see <a href="https://github.com/w3c/largest-contentful-paint/issues/105">w3c/largest-contentful-paint#105</a>), and how Layout Instability's scroll/flick exclusion interacts with {{pointerdown}} before {{pointercancel}} (see <a href="https://github.com/w3c/event-timing/issues/169">w3c/event-timing#169</a>).
+    Note: Downstream performance specifications that need to observe every discrete interaction event dispatch (such as incubating specifications like Soft Navigations or Layout Instability) can hook into this algorithm to react at processing start with access to |timingEntry|'s [=associated event=], [=processing start timestamp=], and [=interactionId=], as well as |window|'s [=Window/interaction count=]. Consumers that only need the timestamp of the most recent interaction start or user scroll (such as [=Largest Contentful Paint=] and Container Timing) can read |window|'s [=Window/last input or scroll time=] directly.
 </div>
 
 <div algorithm="mark interaction dispatch end">
@@ -538,7 +541,29 @@ Mark interaction dispatch {#sec-mark-interaction-dispatch}
 
     Note: Downstream specifications that scope state across an interaction event's dispatch (such as Soft Navigations) can hook into this algorithm as a pair with [=mark interaction dispatch start=], with access to |timingEntry|'s [=processing end timestamp=], [=eventTarget=], and [=target selector=].
 
-    Issue(w3c/event-timing#190): While {{pointerdown}}'s [=interactionId=] remains deferred (null until {{pointerup}} or {{pointercancel}}), a synchronous cancellation during dispatch could resolve [=interactionId=] to 0 before [=record event timing processing end=]; once <a href="https://github.com/w3c/event-timing/issues/169">w3c/event-timing#169</a> makes [=interactionId=] immutable at processing start, start/end invocations will always be strictly paired.
+    Issue(w3c/event-timing#169): While {{pointerdown}}'s [=interactionId=] remains deferred (null until {{pointerup}} or {{pointercancel}}), a synchronous cancellation during dispatch could resolve [=interactionId=] to 0 before [=record event timing processing end=]; once {{pointerdown}}'s [=interactionId=] is assigned eagerly at processing start, start/end invocations will always be strictly paired.
+</div>
+
+Input and scroll tracking {#sec-input-scroll-tracking}
+--------------------------------------------------------
+
+<div algorithm="last input or scroll time">
+    To get the <dfn export for="Window">last input or scroll time</dfn> of a {{Window}} |window|:
+
+    1. Let |interactionTime| be |window|'s [=Window/last interaction start time=].
+    1. Let |scrollTime| be |window|'s [=Window/last user scroll time=].
+    1. If |interactionTime| is null, return |scrollTime|.
+    1. If |scrollTime| is null, return |interactionTime|.
+    1. Return the maximum of |interactionTime| and |scrollTime|.
+</div>
+
+<div algorithm="mark user-initiated scroll">
+    To <dfn export>mark user-initiated scroll</dfn> given a {{Window}} |window| and a {{DOMHighResTimeStamp}} |timestamp|:
+
+    1. Set |window|'s [=Window/last user scroll time=] to |timestamp|.
+    1. Perform any specification-defined steps for downstream observers of user-initiated scroll given |window| and |timestamp|.
+
+    Note: Downstream specifications that react directly to user-initiated scrolls (such as Soft Navigations) can hook into this algorithm; consumers that only need the timestamp of the most recent interaction start or user scroll (such as [=Largest Contentful Paint=] and Container Timing) can read |window|'s [=Window/last input or scroll time=] directly.
 </div>
 
 Report event timing {#sec-report-event-timing}
@@ -626,7 +651,7 @@ Compute interactionId {#sec-compute-interaction-id}
 --------------------------------------------------------
 
 <div algorithm="compute interactionId">
-    To <dfn export>compute interactionId</dfn> given an {{Event}} |event| and a {{PerformanceEventTiming}} |timingEntry|:
+    To <dfn export>compute interactionId</dfn> given an {{Event}} |event|, a {{PerformanceEventTiming}} |timingEntry|, and a {{DOMHighResTimeStamp}} |processingStartTimestamp|:
 
     1. If |event| should not be [=considered for interactionId=], return 0.
     1. Let |type| be |event|'s {{Event/type}} attribute value.
@@ -635,13 +660,13 @@ Compute interactionId {#sec-compute-interaction-id}
 
     1. Let |newInteractionId| be null.
     1. If |event| is a {{PointerEvent}} and |event|'s {{PointerEvent/pointerId}} is greater than or equal to 0:
-        1. Set |newInteractionId| to the result of [=compute pointer interactionId|computing pointer interactionId=] given |window|, |event|, and |timingEntry|.
+        1. Set |newInteractionId| to the result of [=compute pointer interactionId|computing pointer interactionId=] given |window|, |event|, |timingEntry|, and |processingStartTimestamp|.
     1. Else if |type| is {{click}} or {{contextmenu}}:
-        1. Set |newInteractionId| to the result of [=compute non-pointer click interactionId|computing non-pointer click interactionId=] given |window| and |event|.
+        1. Set |newInteractionId| to the result of [=compute non-pointer click interactionId|computing non-pointer click interactionId=] given |window|, |event|, and |processingStartTimestamp|.
     1. Else if |type| is {{pointerdown}}, {{pointerup}}, or {{pointercancel}}:
         1. Set |newInteractionId| to 0.
     1. Else:
-        1. Set |newInteractionId| to the result of [=compute keyboard interactionId|computing keyboard interactionId=] given |window| and |event|.
+        1. Set |newInteractionId| to the result of [=compute keyboard interactionId|computing keyboard interactionId=] given |window|, |event|, and |processingStartTimestamp|.
 
     Note: At this point, |newInteractionId| can be null only if |type| is {{pointerdown}}. Keyboard interactions and other pointer interactions either compute a valid ID or fallback to 0 directly in their respective sub-algorithms.
 
@@ -649,7 +674,7 @@ Compute interactionId {#sec-compute-interaction-id}
 </div>
 
 <div algorithm="compute pointer interactionId">
-    To <dfn>compute pointer interactionId</dfn> given a {{Window}} |window|, a {{PointerEvent}} |event|, and a {{PerformanceEventTiming}} |timingEntry|:
+    To <dfn>compute pointer interactionId</dfn> given a {{Window}} |window|, a {{PointerEvent}} |event|, a {{PerformanceEventTiming}} |timingEntry|, and a {{DOMHighResTimeStamp}} |processingStartTimestamp|:
 
     1. If |event| in |window| [=is a nested click interaction=], return 0.
     1. Set |window|'s [=last keydown interactionId=] to 0.
@@ -661,9 +686,12 @@ Compute interactionId {#sec-compute-interaction-id}
 
     1. If |type| is {{pointerdown}}:
         1. If |pendingPointerDowns|[|pointerId|] exists:
-            1. Set |pendingPointerDowns|[|pointerId|]'s [=interactionId=] to the result of [=getting the next interactionId=] given |window|.
+            1. Set |pendingPointerDowns|[|pointerId|]'s [=interactionId=] to the result of [=getting the next interactionId=] given |window| and |pendingPointerDowns|[|pointerId|]'s [=processing start timestamp=].
         1. Set |pendingPointerDowns|[|pointerId|] to |timingEntry|.
         1. [=map/Remove=] |activePointerInteractions|[|pointerId|].
+        1. Set |window|'s [=Window/last interaction start time=] to |processingStartTimestamp|.
+
+            Note: This updates [=Window/last interaction start time=] immediately on {{pointerdown}} while {{pointerdown}}'s [=interactionId=] remains deferred until [=resolve pending pointerdown=]; once <a href="https://github.com/w3c/event-timing/issues/169">w3c/event-timing#169</a> assigns {{pointerdown}} via [=getting the next interactionId=] directly, this step is no longer needed.
 
     1. Else if |type| is {{pointerup}}, {{contextmenu}}, or {{click}}:
         1. If |pendingPointerDowns|[|pointerId|] exists:
@@ -675,7 +703,7 @@ Compute interactionId {#sec-compute-interaction-id}
         1. If |type| is {{click}}:
             1. [=map/Remove=] |activePointerInteractions|[|pointerId|].
             1. If |newInteractionId| is null:
-                1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window|.
+                1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window| and |processingStartTimestamp|.
 
                 Note: Most pointer interactions are expected to have an associated {{pointerdown}} event, which would have assigned an [=interactionId=] in the steps above. However, some special input devices (for example, accessibility-related software) can simulate certain trusted {{click}} events without following the usual event sequence.
         1. Else if |newInteractionId| is null:
@@ -692,7 +720,7 @@ Compute interactionId {#sec-compute-interaction-id}
 </div>
 
 <div algorithm="compute non-pointer click interactionId">
-    To <dfn>compute non-pointer click interactionId</dfn> given a {{Window}} |window| and an {{Event}} |event|:
+    To <dfn>compute non-pointer click interactionId</dfn> given a {{Window}} |window|, an {{Event}} |event|, and a {{DOMHighResTimeStamp}} |processingStartTimestamp|:
 
     1. Let |type| be |event|'s {{Event/type}} attribute value.
     1. [=Assert=] that |type| is {{click}} or {{contextmenu}}.
@@ -702,20 +730,20 @@ Compute interactionId {#sec-compute-interaction-id}
         1. If |activeType| is {{keydown}}, {{keypress}}, or {{keyup}}, and |activeEntry|'s [=interactionId=] is not null and is not 0:
             1. Return |activeEntry|'s [=interactionId=].
     1. Set |window|'s [=last keydown interactionId=] to 0.
-    1. Return the result of [=getting the next interactionId=] given |window|.
+    1. Return the result of [=getting the next interactionId=] given |window| and |processingStartTimestamp|.
 
     Note: Keyboard-activated {{click}} events (such as pressing "Enter" during {{keydown}}/{{keypress}} or "Space" during {{keyup}}) are dispatched synchronously while the originating keyboard event is in [=active Event Timing entries=] and inherit its [=interactionId=]. Standalone non-pointer {{click}} or {{contextmenu}} events (for example, from assistive technologies such as Voice Control) have no enclosing keyboard event and receive a new [=interactionId=]. Synthetic {{click}} events forwarded synchronously inside another {{click}} event dispatch (such as clicking a <{label}> associated with a form control) are handled by [=is a nested click interaction=] and receive 0. User agents that dispatch keyboard-triggered {{contextmenu}} or {{click}} events outside the originating keyboard event's dispatch can still attribute them to that keyboard event provided the association is bounded (for example, restricted to activation/context-menu keys and cleared on the next rendering update) so later unrelated non-pointer {{click}} events do not inherit a stale [=interactionId=]. Because {{pointerup}} and {{contextmenu}} leave a pointer's entry in [=active pointer interaction map=] populated until a subsequent {{click}}, {{pointercancel}}, or {{pointerdown}}, keyboard- or accessibility-triggered {{contextmenu}} events are expected to carry a {{PointerEvent/pointerId}} less than 0 (typically -1) rather than a mouse pointer ID so they do not inherit an unrelated prior mouse [=interactionId=].
 </div>
 
 <div algorithm="compute keyboard interactionId">
-    To <dfn>compute keyboard interactionId</dfn> given a {{Window}} |window| and an {{Event}} |event|:
+    To <dfn>compute keyboard interactionId</dfn> given a {{Window}} |window|, an {{Event}} |event|, and a {{DOMHighResTimeStamp}} |processingStartTimestamp|:
 
     1. Let |type| be |event|'s {{Event/type}} attribute value.
     1. [=Assert=] that |type| is {{keydown}}, {{keypress}}, {{keyup}}, or {{input}}.
     1. Let |activeKeyInteractions| be |window|'s [=active key interaction map=].
     1. Let |newInteractionId| be 0.
     1. If |type| is {{keydown}}:
-        1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window|.
+        1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window| and |processingStartTimestamp|.
         1. Let |keyCode| be |event|'s {{KeyboardEvent/keyCode}} attribute value.
         1. Set |activeKeyInteractions|[|keyCode|] to |newInteractionId|.
         1. Set |window|'s [=last keydown interactionId=] to |newInteractionId|.
@@ -749,7 +777,7 @@ Compute interactionId {#sec-compute-interaction-id}
             1. Set |newInteractionId| to |window|'s [=last keydown interactionId=].
             1. Set |window|'s [=last keydown interactionId=] to 0.
         1. Else:
-            1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window|.
+            1. Set |newInteractionId| to the result of [=getting the next interactionId=] given |window| and |processingStartTimestamp|.
 
     1. Return |newInteractionId|.
 
@@ -768,7 +796,7 @@ Compute interactionId {#sec-compute-interaction-id}
 <div algorithm="resolve pending pointerdown">
     To <dfn>resolve pending pointerdown</dfn> given a {{Window}} |window| and a {{PerformanceEventTiming}} |pointerDownEntry|:
 
-    1. Let |newInteractionId| be the result of [=getting the next interactionId=] given |window|.
+    1. Let |newInteractionId| be the result of [=getting the next interactionId=] given |window| and |pointerDownEntry|'s [=processing start timestamp=].
     1. Set |pointerDownEntry|'s [=interactionId=] to |newInteractionId|.
     1. Let |pointerId| be |pointerDownEntry|'s [=associated event=]'s {{PointerEvent/pointerId}}.
     1. Set |window|'s [=active pointer interaction map=][|pointerId|] to |newInteractionId|.
@@ -788,15 +816,22 @@ Compute interactionId {#sec-compute-interaction-id}
 
     1. [=Reset Event Timing keyboard state=] given |window|.
     1. [=list/For each=] |entry| of the [=map/values=] of |window|'s [=pending pointerdown map=]:
-        1. Set |entry|'s [=interactionId=] to the result of [=getting the next interactionId=] given |window|.
+        1. Set |entry|'s [=interactionId=] to the result of [=getting the next interactionId=] given |window| and |entry|'s [=processing start timestamp=].
     1. [=map/Clear=] |window|'s [=pending pointerdown map=].
     1. [=map/Clear=] |window|'s [=active pointer interaction map=].
 </div>
 
 <div algorithm="getting the next interactionId">
-    To <dfn export>get the next interactionId</dfn> given a {{Window}} |window|:
-    1. Increment |window|'s [=interaction count=] by 1.
-    1. Return |window|'s [=initial interactionId value=] plus (|window|'s [=interaction count=] times |window|'s [=interactionId increment=]).
+    To <dfn export>get the next interactionId</dfn> given a {{Window}} |window| and a {{DOMHighResTimeStamp}} |processingStartTimestamp|:
+
+    1. Increment |window|'s [=Window/interaction count=] by 1.
+    1. If |window|'s [=Window/last interaction start time=] is null or |processingStartTimestamp| is greater than |window|'s [=Window/last interaction start time=], set |window|'s [=Window/last interaction start time=] to |processingStartTimestamp|.
+
+        Note: The greater-than check prevents [=resolve pending pointerdown=] from moving [=Window/last interaction start time=] backwards when an earlier {{pointerdown}} resolves after a later interaction (such as an interleaved {{keydown}} or multi-touch {{pointerdown}}); once <a href="https://github.com/w3c/event-timing/issues/169">w3c/event-timing#169</a> assigns {{pointerdown}} eagerly at dispatch, calls occur strictly in dispatch order and this becomes a plain assignment.
+
+    1. Return |window|'s [=initial interactionId value=] plus (|window|'s [=Window/interaction count=] times |window|'s [=interactionId increment=]).
+
+    Note: Updating [=Window/last interaction start time=] here ensures only the start of a new interaction advances it (follow-up events reusing an existing [=interactionId=], such as {{pointerup}} or {{click}} after {{pointerdown}}, do not cut off downstream paint candidates created during that interaction). Using |processingStartTimestamp| (rather than {{Event/timeStamp}}) keeps the timestamp monotonically ordered with paint timestamps even when an input event was queued before a rendering update. Implementations can use higher-precision internal timestamps or a monotonic ordinal when comparing against frame timestamps internally to avoid timer-coarsening ties.
 </div>
 
 Should add PerformanceEventTiming {#sec-should-add-performanceeventtiming}
